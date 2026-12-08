@@ -165,3 +165,9 @@ opciones con lo medido, y el humano eligió.
   que deja intacta la corrida de registro pero no hace que la versión contenga su explicación; y
   subirlas desde el notebook 03, con lo que cada ejecución escribiría en MLflow y exigiría red y
   credenciales.
+
+**Nota de estado (2026-12-08, fase 6):** el artefacto que este ADR explica, cargado entonces de
+`artifacts/fraud_detection_pipeline.pkl`, está desde la fase 6 en
+`app/model/fraud_detection_pipeline.pkl`, con el mismo sha256 (ADR 0014). El notebook 03 y
+`scripts/run_interpretability.py` lo encuentran por `registry.ARTIFACT_PATH`, que ahora toma la
+ruta de `config.py`. La decisión no cambia.

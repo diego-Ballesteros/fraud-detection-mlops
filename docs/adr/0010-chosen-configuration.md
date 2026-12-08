@@ -77,3 +77,10 @@ monitoreo y la app lo cargan". La tercera parte es falsa: la app del Reto 2 no s
 `app/` solo contiene `.gitkeep`. Lo cargan el notebook 03, `scripts/run_interpretability.py`,
 `scripts/run_monitoring.py` y el notebook 04, y un clon limpio del repositorio lo carga con el
 mismo sha256 (`docs/MODEL_CARD.md`, identificación). La decisión no cambia.
+
+**Nota de estado (2026-12-08, fase 6):** el artefacto se movió con `git mv` de
+`artifacts/fraud_detection_pipeline.pkl` a `app/model/fraud_detection_pipeline.pkl` (ADR 0014,
+D4), con el mismo sha256 y los mismos 512.224 bytes. La ruta de la sección "El artefacto" y el
+"`app/` solo contiene `.gitkeep`" de la nota anterior describen el estado previo a la fase 6: hoy
+la ruta se define en `config.py` (`settings.ARTIFACT_PATH`), `registry.ARTIFACT_PATH` la
+reexporta, y `app/.gitkeep` ya no existe. La decisión no cambia.

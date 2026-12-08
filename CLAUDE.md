@@ -46,6 +46,8 @@ Eres el **Ejecutor**. Implementas, verificas y reportas con evidencia.
 - Toda métrica se reporta con su baseline al lado y con su dispersión.
 - Ninguna columna entra al modelo sin que alguien pueda explicar que existía **antes** de
   la transacción. Si no se puede, es fuga.
+- El código de `src/fraud_detection/serving/` no importa mlflow, shap, optuna ni evidently,
+  porque la imagen no los tiene.
 
 **Git**
 - Nunca subas datos, `.env`, `.venv`, `mlruns/` ni artefactos pesados.
@@ -82,10 +84,12 @@ Termina el reporte con: **qué verificar** y **qué contaría como incorrecto**.
 
 ## Contexto del proyecto
 
-- **Qué es:** detección de fraude en transacciones móviles sobre el dataset PaySim, con
-  optimización de hiperparámetros, interpretabilidad local y global, y monitoreo de
-  desempeño y drift sobre un periodo de producción real.
-  Proyecto final del Curso III de una especialización de MLE.
+- **Qué es:** el despliegue del detector de fraude del Curso III (PaySim, el mismo modelo,
+  sin reentrenar): API FastAPI, imagen Docker publicada en Docker Hub y desplegada en
+  Render, CI/CD con GitHub Actions, y monitoreo con Prometheus, Grafana y Evidently.
+  Proyecto final del Curso IV de una especialización de MLE.
 - **Plan completo:** `docs/ROADMAP.md`
+- **Enunciado:** `docs/ENUNCIADO_CURSO_IV.md`
+- **Plan del Curso III:** `docs/ROADMAP_CURSO_III.md`
 - **Metodología completa:** `docs/METHODOLOGY.md`
 - **Decisiones tomadas:** `docs/adr/`

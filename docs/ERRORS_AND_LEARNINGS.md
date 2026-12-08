@@ -748,3 +748,49 @@ correlativo.
 - **Aprendizaje:** antes de usar una cifra como alarma, se escribe qué término de su cociente la
   mueve y qué población está detrás de ese término.
 - **Referencias:** `docs/MODEL_CARD.md`, secciones 4 y 9; notebooks 03 y 04.
+
+### ERR-027 · Smart App Control bloquea los lanzadores de pre-commit y una extensión del intérprete · 2026-12-08
+
+- **Síntoma:** dos, en la máquina de desarrollo y antes de cualquier cambio del turno 6A.
+  `uv run pre-commit run --all-files` sale con 1: `trailing-whitespace`, `end-of-file-fixer` y
+  `check-added-large-files` fallan con `[WinError 4551] Una directiva de Control de aplicaciones
+  bloqueó este archivo`, y `check-yaml` pasa. Y `uv run pytest` da 4 fallos en
+  `tests/test_registry.py` —los que registran un modelo en MLflow— con
+  `ImportError: DLL load failed while importing _lzma: Una directiva de Control de aplicaciones
+  bloqueó este archivo`.
+- **Mecanismo:** Smart App Control está activo (`Get-MpComputerStatus` da `SmartAppControlState`
+  `On`). Es una política de integridad de código que deja cargar un ejecutable o una DLL solo si
+  está firmado por un certificado de confianza o si su reputación lo da por bueno; cada bloqueo
+  queda en el log `Microsoft-Windows-CodeIntegrity/Operational` (eventos 3033 y 3077, política
+  `{0283ac0f-fff1-49ae-ada1-8a933130cad6}`: "did not meet the Enterprise signing level
+  requirements"). En pre-commit, un hook con `repo:` remoto y `language: python` se instala en un
+  entorno propio (`~/.cache/pre-commit/repo…/py_env-python3`), y pip genera allí **un lanzador
+  `.exe` por hook**: un archivo creado en la máquina, sin firma y distinto en cada caso. El log
+  nombra a `trailing-whitespace-fixer.exe` y `end-of-file-fixer.exe` como bloqueados. El bloqueo
+  es por archivo: en esa misma carpeta, ejecutados directo, `check-yaml.exe` y `python.exe` salen
+  con 0, y los otros tres con 126, "Permission denied". **Por qué la política deja pasar a
+  `check-yaml.exe` no está determinado**, igual que en ERR-023. En la suite, la DLL bloqueada es
+  `_lzma.pyd`, del CPython 3.11.17 que gestiona uv (el log registra a su `python.exe` intentando
+  cargarla); `mlflow.pyfunc` importa `lzma` al registrar un modelo, y por eso fallan solo esos 4
+  tests. El log conserva unos 1.000 eventos, y el más antiguo es del mismo día, así que **desde
+  cuándo se bloquea no se puede saber por el log**; el README registra la suite en verde el
+  2026-10-21.
+- **Cómo se detectó:** la medición inicial del turno 6A (la suite) y el prompt del Arquitecto
+  (pre-commit).
+- **Corrección:** para pre-commit, los cuatro hooks pasaron a `repo: local` con
+  `language: system`, y `entry: uv run python -m pre_commit_hooks.<módulo>`: corre el mismo código
+  con el intérprete del proyecto, que la política deja correr, sin ningún lanzador. Conservan
+  nombres, tipos, etapas, `--maxkb=1024` y la excepción del HTML de Evidently. pre-commit-hooks
+  entró al grupo `dev` con piso 6.0, la versión de la rev, y queda fijado por el lock. Medido: cada
+  módulo, con `python -m`, falla sobre un caso malo y pasa sobre uno bueno, y a través de
+  pre-commit los tres hooks de texto fallan sobre archivos con el defecto. Para `_lzma.pyd`,
+  **ninguna**: es un archivo del intérprete y una política de la máquina; los 4 tests siguen
+  fallando en esta máquina y se verifican en el CI, que corre en Linux.
+- **Defensa:** nivel 1 para pre-commit: los hooks ya no dependen de ningún ejecutable generado en
+  la máquina. Nivel 3 para `_lzma.pyd`: está escrito aquí.
+- **Aprendizaje:** un hook o un test que falla con `WinError 4551` o con "Una directiva de
+  Control de aplicaciones" falla por la máquina, no por el proyecto, y el log de CodeIntegrity
+  dice qué archivo bloqueó. El código que hay detrás de un lanzador casi siempre se puede llamar
+  con `python -m`. Y una suite que falla antes de tocar nada se mide y se reporta antes de
+  empezar: de otro modo, esos fallos se le atribuyen al cambio.
+- **Referencias:** ERR-023, `.pre-commit-config.yaml`, `docs/DEPENDENCIES.md`, ADR 0015.
