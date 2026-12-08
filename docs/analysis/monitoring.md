@@ -411,3 +411,8 @@ y no se aplica: elegir un umbral con esta curva sería ajustarlo con producción
   producción hay margen para cuatro, porque hay 8,7 veces menos legítimas por step. Es la misma
   aritmética que subió la precisión (sección 2), y por eso este margen no es un argumento para
   bajar el umbral.
+
+**Nota de estado (2026-12-08, fase 6):** el artefacto medido está desde la fase 6 en
+`app/model/fraud_detection_pipeline.pkl`, no en la ruta del encabezado, con el mismo sha256
+(ADR 0014). `scripts/run_monitoring.py` lo encuentra por `registry.ARTIFACT_PATH`. Las cifras
+no cambian.

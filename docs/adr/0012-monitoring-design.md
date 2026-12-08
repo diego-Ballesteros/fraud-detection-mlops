@@ -158,3 +158,10 @@ de producción.**
 - `notebooks/04_monitoring.ipynb` es el único notebook que lee producción, en una sola celda de
   código que dice por qué está autorizada. `tests/test_project_rules.py` lo hace cumplir: falla si
   otra celda u otro notebook nombra producción, y si no ve la lectura autorizada.
+
+**Nota de estado (2026-12-08, fase 6):** el artefacto que el punto 1 carga de
+`artifacts/fraud_detection_pipeline.pkl` está desde la fase 6 en
+`app/model/fraud_detection_pipeline.pkl`, con el mismo sha256 (ADR 0014). `scripts/run_monitoring.py`
+y el notebook 04 lo encuentran por `registry.ARTIFACT_PATH`, que ahora toma la ruta de `config.py`,
+y la verificación del sha256 no cambia. El markdown del notebook 04 todavía nombra la ruta
+anterior: los notebooks no se tocaron en el turno 6A. La decisión no cambia.

@@ -221,8 +221,8 @@ El detalle está en [EVAL-001 a EVAL-004](docs/EVALUATION.md) y en el
 
 | Componente | Peso | Estado |
 |---|---|---|
-| Repositorio | 10% | **Hecho.** Estructura, CI, pre-commit y los datos fuera de git. Los cuatro notebooks: [`01_preprocessing`](notebooks/01_preprocessing.ipynb), [`02_training`](notebooks/02_training.ipynb), [`03_interpretability`](notebooks/03_interpretability.ipynb) y [`04_monitoring`](notebooks/04_monitoring.ipynb). La carpeta `app/` existe y está vacía: es la del Reto 2 |
-| Documentación | 10% | **Hecho.** Diccionario de datos, [Model Card](docs/MODEL_CARD.md), trece ADR, registros de evaluación y de errores, dos análisis de registro y este README |
+| Repositorio | 10% | **Hecho.** Estructura, CI, pre-commit y los datos fuera de git. Los cuatro notebooks: [`01_preprocessing`](notebooks/01_preprocessing.ipynb), [`02_training`](notebooks/02_training.ipynb), [`03_interpretability`](notebooks/03_interpretability.ipynb) y [`04_monitoring`](notebooks/04_monitoring.ipynb). La carpeta `app/` era la del Reto 2; desde la fase 6 (Curso IV) aloja el artefacto, en `app/model/` (ADR 0014) |
+| Documentación | 10% | **Hecho.** Diccionario de datos, [Model Card](docs/MODEL_CARD.md), trece ADR del Curso III, registros de evaluación y de errores, dos análisis de registro y este README |
 | Técnicas avanzadas de ML | 50% | **Hecho.** Búsqueda de hiperparámetros con el registro en MLflow, sobre una búsqueda incompleta: 8 de 150 ensayos ([EVAL-009](docs/EVALUATION.md)). Modelo elegido serializado y registrado en el Model Registry ([ADR 0010](docs/adr/0010-chosen-configuration.md)). Interpretabilidad local y global sobre el artefacto ([análisis](docs/analysis/interpretability.md), [ADR 0011](docs/adr/0011-interpretability-design.md)), con sus figuras adjuntas a la versión 1 del Model Registry |
 | Monitoreo | 30% | **Hecho.** Desempeño por día con el criterio de degradación, drift por PSI y KS, su interpretación, y el reporte HTML de Evidently en [`reports/deliverables/`](reports/deliverables/) ([análisis](docs/analysis/monitoring.md), [ADR 0012](docs/adr/0012-monitoring-design.md), [EVAL-011](docs/EVALUATION.md)) |
 | Reto ML 1: AutoML | +10% | **Hecho, sobre una búsqueda incompleta.** El algoritmo es un hiperparámetro categórico entre regresión logística, Random Forest y LightGBM ([EVAL-009](docs/EVALUATION.md)). XGBoost, que el plan listaba, no entró |
@@ -248,7 +248,8 @@ Verificado el 2026-10-21 en un clon limpio, sin datos ni `.env`, siguiendo solo 
 
 - `uv sync --locked` instala el entorno exacto del lock.
 - `uv run pytest` pasa con 2 tests saltados, los únicos que necesitan el CSV o los parquet.
-- El artefacto versionado, `artifacts/fraud_detection_pipeline.pkl`, carga con
+- El artefacto versionado, hoy en `app/model/fraud_detection_pipeline.pkl` (en esa verificación
+  estaba en `artifacts/`; se movió sin cambiar un byte en la fase 6, ADR 0014), carga con
   `fraud_detection.models.registry.load_pipeline` y reproduce las probabilidades de los cuatro
   casos de `docs/analysis/interpretability.md`.
 - Los notebooks se leen con sus salidas guardadas, y el reporte de Evidently está versionado en

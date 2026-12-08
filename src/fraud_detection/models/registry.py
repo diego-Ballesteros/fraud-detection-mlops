@@ -55,7 +55,8 @@ CHOSEN_PARAMS: Final[Mapping[str, Any]] = MappingProxyType(
 )
 """Trial 5's LightGBM hyperparameters, as the study stored them (ADR 0010)."""
 
-ARTIFACT_PATH: Final[Path] = settings.ROOT_DIR / "artifacts" / "fraud_detection_pipeline.pkl"
+ARTIFACT_PATH: Final[Path] = settings.ARTIFACT_PATH
+"""Re-exported from ``config``, its single definition, so callers keep importing it from here."""
 REGISTERED_MODEL_NAME: Final[str] = "fraud-detection-pipeline"
 ARTIFACT_VERSION: Final[str] = "1"
 """The registry version of ``ARTIFACT_PATH`` (ADR 0010)."""

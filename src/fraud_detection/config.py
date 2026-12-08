@@ -61,6 +61,12 @@ class Settings(BaseSettings):
     PROCESSED_DATA_DIR: ClassVar[Path] = PROJECT_ROOT / "data" / "processed"
     DOCS_DIR: ClassVar[Path] = PROJECT_ROOT / "docs"
     REPORTS_DIR: ClassVar[Path] = PROJECT_ROOT / "reports"
+    ARTIFACT_PATH: ClassVar[Path] = PROJECT_ROOT / "app" / "model" / "fraud_detection_pipeline.pkl"
+    """The one serialized Pipeline of the project (ADR 0010), in the app folder (ADR 0014).
+
+    Defined once, here, so the API can find the artifact without importing
+    ``models.registry``, which imports mlflow; ``registry`` re-exports it as ``ARTIFACT_PATH``.
+    """
 
     mlflow_tracking_uri: str | None = None
     mlflow_tracking_username: str | None = None
