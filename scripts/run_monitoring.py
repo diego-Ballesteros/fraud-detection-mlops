@@ -102,8 +102,9 @@ from fraud_detection.monitoring.report import (
 )
 from fraud_detection.tracking.mlflow_setup import configure_with_local_fallback
 
-ARTIFACT_SHA256: Final[str] = "41869ee0e5239ca66e0024a10bff4b727cf7ba0a6b6a8087a45da010de5d4ebd"
-"""The artifact ADR 0010 registered; the monitoring describes that one and no other."""
+ARTIFACT_SHA256: Final[str] = settings.ARTIFACT_SHA256
+"""The artifact ADR 0010 registered; the monitoring describes that one and no other.
+Re-exported from ``config``, its single definition."""
 
 OUTPUT_DIR: Final = settings.REPORTS_DIR / "monitoring"
 REPORT_PATH: Final = settings.REPORTS_DIR / "deliverables" / "monitoring_report.html"

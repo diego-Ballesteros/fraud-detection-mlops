@@ -794,3 +794,45 @@ correlativo.
   con `python -m`. Y una suite que falla antes de tocar nada se mide y se reporta antes de
   empezar: de otro modo, esos fallos se le atribuyen al cambio.
 - **Referencias:** ERR-023, `.pre-commit-config.yaml`, `docs/DEPENDENCIES.md`, ADR 0015.
+- **Nota de estado (2026-12-08, turno 6B):** el bloqueo de `_lzma.pyd`, con la evidencia del log.
+  La medición inicial del turno 6B (`uv run pytest`, 4 fallos y 256 tests en verde) dejó en
+  `Microsoft-Windows-CodeIntegrity/Operational`, a las 19:03:21, un par de eventos 3033 y 3077:
+  *"Code Integrity determined that a process (…\uv\python\cpython-3.11.17-windows-x86_64-none\python.exe)
+  attempted to load …\cpython-3.11.17-windows-x86_64-none\DLLs\_lzma.pyd that did not meet the
+  Enterprise signing level requirements"*, política `{0283ac0f-fff1-49ae-ada1-8a933130cad6}`. El
+  mecanismo es el de arriba: el intérprete que gestiona uv trae `_lzma.pyd` sin una firma que la
+  política acepte, y `mlflow.pyfunc` importa `lzma` al registrar un modelo. **Efecto:** fallan en
+  local exactamente los 4 tests de `tests/test_registry.py` que registran un modelo; ninguno más.
+  **Linux no está afectado:** Smart App Control y la integridad de código son mecanismos de
+  Windows, y el CI corre en `ubuntu-latest`. Que esos 4 tests pasen allí no se verificó desde esta
+  máquina (no tiene `gh`): lo muestra la corrida del CI del PR de la fase 6.
+
+### ERR-028 · Un número no finito en la petición terminaba en 500 en vez de 422 · 2026-12-08
+
+- **Síntoma:** `POST /predict` con el cuerpo crudo `{"amount": NaN, …}` respondía 500. El test
+  `test_nan_in_the_raw_body_is_422` falló con `ValueError: Out of range float values are not JSON
+  compliant`, lanzado desde `json/encoder.py`, y no con una aserción sobre el código.
+- **Mecanismo:** la validación sí funcionaba. `TransactionRequest` declara `allow_inf_nan=False`,
+  y Pydantic rechazó el valor con `finite_number`. El 500 nacía después, al escribir el 422: el
+  manejador por defecto de FastAPI (`request_validation_exception_handler`) devuelve los errores
+  con el valor recibido en `input`, y el `JSONResponse` de Starlette serializa con
+  `json.dumps(..., allow_nan=False)`. Con `input` igual a `nan`, renderizar el 422 lanza
+  `ValueError`, y el cliente recibe un 500. Pasa con `NaN`, `Infinity`, `-Infinity` y con `1e400`,
+  que `json.loads` convierte en `inf` al leer el cuerpo. Un test que valida el modelo Pydantic
+  directamente, sin HTTP, no lo puede ver: el rechazo es correcto, y lo que falla es la respuesta.
+- **Cómo se detectó:** el test de la API con `TestClient`, escrito para el requisito "NaN e
+  infinito se rechazan" a nivel HTTP, además del test del contrato.
+- **Corrección:** `serving/app.py` registra para `RequestValidationError` el mismo manejador de
+  FastAPI (`422`, `{"detail": jsonable_encoder(exc.errors())}`), con los floats no finitos del eco
+  escritos como texto (`json_safe`: `"nan"`, `"inf"`, `"-inf"`). El resto del cuerpo del 422 no
+  cambia.
+- **Defensa:** nivel 2.
+  `test_non_finite_numbers_in_the_raw_body_are_422_not_500` manda los cuatro casos por HTTP y
+  exige 422, el campo y el tipo de error, y que el middleware haya contado un 422 y ningún 500.
+  Su control: sin el manejador, los cuatro casos fallan (medido).
+- **Aprendizaje:** un rechazo correcto no garantiza una respuesta correcta; la respuesta de error
+  también se serializa, y lo hace con el valor que provocó el error. Un requisito de validación se
+  prueba por la interfaz que usa el cliente, no solo contra el esquema
+  (`docs/METHODOLOGY.md`, sección 6.4).
+- **Referencias:** ADR 0014 (D8), `src/fraud_detection/serving/app.py`,
+  `tests/test_serving_app.py`.

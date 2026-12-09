@@ -787,7 +787,7 @@ dev = [
 ml = [
     { name = "evidently", specifier = ">=0.7.16,<0.8" },
     { name = "matplotlib", specifier = ">=3.8.4" },
-    { name = "mlflow", specifier = ">=3.9,<4" },
+    { name = "mlflow", specifier = ">=3.10,<4" },
     { name = "optuna", specifier = ">=5.0" },
     { name = "shap", specifier = ">=0.51" },
 ]

@@ -74,3 +74,17 @@ creería que el modelo lo usa.
 
 `app/.gitkeep` se eliminó: `app/` ya no está vacía, y `tests/test_project_rules.py`, que exige
 que `app/` exista, la encuentra en un clon limpio por el `.pkl`.
+
+**Nota de estado (2026-12-08, turno 6B):** D7 y D8 están implementados. La lógica de la API vive en
+`src/fraud_detection/serving/` (`contract`, `artifact`, `baseline`, `metrics`, `app`) y
+`app/main.py` solo hace `app = create_app()`. El contrato estricto es `serving/contract.py`, con
+`extra="forbid"` y la lista de `type` tomada de `data/schema.py`. El test anunciado en
+"Consecuencias" es `test_the_app_imports_and_loads_without_the_ml_group`
+(`tests/test_serving_artifact.py`): un intérprete nuevo importa la app, la construye y carga el
+artefacto y el baseline, y falla si quedan en `sys.modules` mlflow, shap, optuna, evidently o
+matplotlib. Su control (`test_the_import_guard_can_fail`) encuentra mlflow al importar
+`models.registry`. La identidad del artefacto (nombre y versión del registro, columnas de entrada
+y sha256) se define una sola vez, en `config.py`, como `ARTIFACT_PATH`, y `registry` la reexporta.
+`serving/artifact.py` verifica el sha256 sobre los bytes **antes** de deserializarlos. Un 422 con
+un número no finito terminaba en 500, y se corrigió en el mismo turno (ERR-028). La decisión no
+cambia.

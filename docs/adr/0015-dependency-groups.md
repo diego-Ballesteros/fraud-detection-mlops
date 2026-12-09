@@ -99,3 +99,14 @@ restricción, el conjunto nuevo resuelve, así que 3.9.0 sigue siendo alcanzable
 es el orden de la resolución, no una incompatibilidad. El piso declarado no cambia. Cómo
 ejercerlo en la próxima verificación en los pisos —fijar mlflow en 3.9.0 al resolver, o subir el
 piso a 3.10— **queda pendiente de decisión** (`docs/DEPENDENCIES.md`).
+
+---
+
+**Nota de estado (2026-12-08, turno 6B), decisión del humano:** el piso de mlflow sube a
+`>=3.10,<4`. Tras la separación en grupos, la resolución en los pisos elige 3.10.0, y el piso
+declara lo que la verificación ejerce. Medido al aplicarlo: `uv lock` no cambió la versión de
+ningún paquete (200 entradas antes y después; el comparador, contra una copia con fastapi
+alterado, sale con 1 y lo nombra), y en el lock solo cambió el especificador del grupo `ml`. La
+resolución en los pisos con los tres grupos elige mlflow 3.10.0, el piso nuevo. La suite no se
+corrió en los pisos en este turno. Lo pendiente de la sección "La resolución en los pisos eligió
+otro mlflow" queda resuelto así. La decisión de los grupos no cambia.

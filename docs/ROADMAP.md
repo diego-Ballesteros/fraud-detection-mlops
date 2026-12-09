@@ -473,11 +473,11 @@ archivo ya existe hacen fallar el test. **Cada fase que crea un módulo cambia a
 | monitoring | drift | existe |
 | monitoring | performance | existe |
 | monitoring | report | existe |
-| serving | contract | fase 6 |
-| serving | artifact | fase 6 |
-| serving | baseline | fase 6 |
-| serving | metrics | fase 6 |
-| serving | app | fase 6 |
+| serving | contract | existe |
+| serving | artifact | existe |
+| serving | baseline | existe |
+| serving | metrics | existe |
+| serving | app | existe |
 | serving | feedback | fase 8 |
 
 Qué hace cada módulo nuevo:
@@ -510,7 +510,7 @@ direcciones, con las mismas reglas.
 | `diagnose_ap.py` | De qué bloques de puntaje sale el PR-AUC de un modelo permutado (ERR-013) | existe |
 | `run_interpretability.py` | Explica el artefacto: la compuerta de SHAP sobre la firma, las importancias globales lado a lado, ICE y PDP —`amount` también sobre su rango completo—, los cuatro casos locales con las cuentas del caso b, y adjunta figuras y tablas a la versión 1 del Model Registry | existe |
 | `run_monitoring.py` | Mide producción: el desempeño por ventanas de 24 steps al umbral fijo junto a la regla, por tipo de transacción, el precio de los fraudes que el modelo pierde, el criterio de degradación, el drift por PSI y KS, el reporte HTML de Evidently y su contraste con los instrumentos propios | existe |
-| `build_reference_baseline.py` | Lee solo la referencia y escribe `app/model/reference_baseline.json`: el percentil 99,9 por campo monetario y la tasa esperada de la regla de drift | fase 6 |
+| `build_reference_baseline.py` | Lee solo la referencia y escribe `app/model/reference_baseline.json`: el percentil 99,9 por campo monetario y la tasa esperada de la regla de drift | existe |
 | `smoke_test_api.py` | Verifica una API viva (local, contenedor o Render) con casos conocidos; solo librería estándar, para correr en el runner del CD | fase 6 |
 | `simulate_traffic.py` | Envía filas de producción a la API, con control positivo opcional y etiquetas diferidas, y guarda un log local | fase 8 |
 | `run_online_drift_report.py` | Reporte de Evidently de las peticiones simuladas contra la referencia | fase 8 |
