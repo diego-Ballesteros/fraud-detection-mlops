@@ -40,6 +40,29 @@ tasks:
     cmds:
       - uv run jupyter execute --inplace notebooks/*.ipynb
 
+  # The API image (Dockerfile; docs/ROADMAP.md, section 5.6). The build args are the ones the
+  # CD passes; here the tag is `local`.
+  docker-build:
+    desc: Build the API image fraud-detection-api:local, labelled with the current commit
+    vars:
+      GIT_SHA:
+        sh: git rev-parse --short HEAD
+    cmds:
+      - >-
+        docker build --build-arg GIT_SHA={{.GIT_SHA}} --build-arg IMAGE_TAG=local
+        -t fraud-detection-api:local .
+
+  docker-run:
+    desc: >-
+      Run fraud-detection-api:local in the background on PORT (default 8000), passed as Render
+      passes it; `docker stop fraud-detection-api` stops and removes it
+    vars:
+      PORT: '{{.PORT | default "8000"}}'
+    cmds:
+      - >-
+        docker run -d --rm --name fraud-detection-api -e PORT={{.PORT}}
+        -p {{.PORT}}:{{.PORT}} fraud-detection-api:local
+
   check:
     desc: Run lint, typecheck and test in sequence (same steps as CI)
     cmds:

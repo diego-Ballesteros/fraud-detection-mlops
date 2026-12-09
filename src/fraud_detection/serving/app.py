@@ -9,7 +9,8 @@ mounts it. Endpoints, as ``docs/ROADMAP.md`` section 5.2 lists them (``/feedback
   the package version, and the commit and image from ``GIT_SHA`` and ``IMAGE_TAG``.
 - ``POST /predict``: one transaction, validated by ``serving.contract``.
 - ``GET /monitor``: the Lab 10 style JSON summary, read from the same Prometheus samples.
-- ``GET /metrics``: the Prometheus exposition of the app's own registry.
+- ``GET /metrics``: the Prometheus exposition of the app's own registry, OpenMetrics or the
+  classic text format as the ``Accept`` header negotiates (``serving.metrics``).
 
 **Loading happens at startup, once.** ``create_app`` builds the app and its metrics registry and
 reads nothing from disk; the lifespan loads the artifact (sha256 checked before unpickling) and
@@ -56,12 +57,7 @@ from fraud_detection.monitoring.performance import OPERATING_THRESHOLD
 from fraud_detection.serving.artifact import LoadedArtifact, load_artifact
 from fraud_detection.serving.baseline import BASELINE_PATH, ReferenceBaseline
 from fraud_detection.serving.contract import ModelIdentity, PredictionResponse, TransactionRequest
-from fraud_detection.serving.metrics import (
-    EXPOSITION_CONTENT_TYPE,
-    UNMATCHED_PATH,
-    ServingMetrics,
-    create_metrics,
-)
+from fraud_detection.serving.metrics import UNMATCHED_PATH, ServingMetrics, create_metrics
 
 GIT_SHA_ENV: Final[str] = "GIT_SHA"
 IMAGE_TAG_ENV: Final[str] = "IMAGE_TAG"
@@ -313,8 +309,9 @@ def create_app(
         }
 
     @app.get("/metrics")
-    def prometheus_metrics() -> Response:
-        """Every metric of the app's registry, in the Prometheus text format."""
-        return Response(content=metrics.exposition(), media_type=EXPOSITION_CONTENT_TYPE)
+    def prometheus_metrics(request: Request) -> Response:
+        """Every metric of the app's registry, in the format the ``Accept`` header negotiates."""
+        body, content_type = metrics.exposition(request.headers.get("accept"))
+        return Response(content=body, media_type=content_type)
 
     return app

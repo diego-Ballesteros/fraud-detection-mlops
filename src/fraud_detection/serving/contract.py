@@ -10,6 +10,12 @@ This schema is the single source of truth for the request. ``docs/ROADMAP.md`` (
 transaction (``docs/DATA_DICTIONARY.md``). The derived features are computed inside the
 ``Pipeline``, never sent by the client.
 
+**The types are strict too** (``strict=True``): a value of another JSON type is a 422, not a
+coercion. In lax mode ``"step": true`` was scored as step 1 and ``"amount": "100"`` as 100, with
+a 200: a client bug turned into a confident prediction. The one widening strict mode keeps is
+an integer in a float field (``"amount": 181000``), which loses nothing. ``"step": 450.0`` and
+``"step": "450"`` are 422.
+
 **The domain of ``type``** is taken from ``data.schema.TRANSACTION_TYPES``, not copied: the
 schema the model was trained under and the API accept the same five values.
 """
@@ -34,7 +40,9 @@ EXAMPLE_REQUEST: Final[dict[str, Any]] = {
 class TransactionRequest(BaseModel):
     """One transaction to score: the five raw fields the artifact reads, and nothing else."""
 
-    model_config = ConfigDict(extra="forbid", json_schema_extra={"examples": [EXAMPLE_REQUEST]})
+    model_config = ConfigDict(
+        extra="forbid", strict=True, json_schema_extra={"examples": [EXAMPLE_REQUEST]}
+    )
 
     step: int = Field(
         ge=1,

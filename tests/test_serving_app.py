@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from prometheus_client.openmetrics import parser as openmetrics_parser
 from prometheus_client.parser import text_string_to_metric_families
 
 from fraud_detection import __version__
@@ -23,7 +24,7 @@ from fraud_detection.monitoring.performance import OPERATING_THRESHOLD
 from fraud_detection.serving.app import GIT_SHA_ENV, IMAGE_TAG_ENV, create_app
 from fraud_detection.serving.artifact import ArtifactIntegrityError
 from fraud_detection.serving.baseline import ReferenceBaseline
-from fraud_detection.serving.metrics import EXPOSITION_CONTENT_TYPE, UNMATCHED_PATH
+from fraud_detection.serving.metrics import UNMATCHED_PATH
 
 FRAUD = {
     "step": 450,
@@ -168,6 +169,36 @@ def test_contract_violations_are_422(
     assert [error["loc"] for error in response.json()["detail"]] == [location]
 
 
+def test_an_integer_in_a_float_field_is_accepted(client: TestClient) -> None:
+    """The one widening strict mode keeps: 181000 is the same amount as 181000.0."""
+    as_float = client.post("/predict", json=FRAUD)
+    as_int = client.post("/predict", json={**FRAUD, "amount": 181000, "oldbalanceOrg": 181000})
+    assert (as_float.status_code, as_int.status_code) == (200, 200)
+    assert as_int.json()["fraud_probability"] == as_float.json()["fraud_probability"]
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "error_type"),
+    [
+        ("step", True, "int_type"),
+        ("amount", "100", "float_type"),
+        ("step", 450.0, "int_type"),
+        ("step", "450", "int_type"),
+    ],
+)
+def test_a_value_of_another_json_type_is_422_not_coerced(
+    client: TestClient, field: str, value: Any, error_type: str
+) -> None:
+    """Strict contract: in lax mode these four were 200, ``true`` scored as step 1 and ``"100"``
+    as an amount of 100 (measured in turn 6C, ADR 0014)."""
+    response = client.post("/predict", json={**FRAUD, field: value})
+    assert response.status_code == 422
+    assert [(error["loc"], error["type"]) for error in response.json()["detail"]] == [
+        (["body", field], error_type)
+    ]
+    assert sample(samples(client), "prediction_requests_total") == 0
+
+
 @pytest.mark.parametrize(
     ("token", "echoed"),
     [("NaN", "nan"), ("Infinity", "inf"), ("-Infinity", "-inf"), ("1e400", "inf")],
@@ -257,11 +288,62 @@ def test_monitor_with_no_prediction_has_no_percentage(client: TestClient) -> Non
     assert monitor["fraud_alert_percentage"] is None
 
 
-def test_metrics_speak_the_prometheus_format(client: TestClient) -> None:
-    response = client.get("/metrics")
-    assert response.headers["content-type"] == EXPOSITION_CONTENT_TYPE
+# The Accept header Prometheus sends by default when it scrapes: 2.x without scrape_protocols,
+# and 3.x. choose_encoder reads the entries in order and takes the first OpenMetrics or text
+# entry it supports, so the q-values do not change which encoder answers.
+PROMETHEUS_ACCEPT = {
+    "prometheus-2": (
+        "application/openmetrics-text;version=1.0.0,application/openmetrics-text;version=0.0.1;"
+        "q=0.75,text/plain;version=0.0.4;q=0.5,*/*;q=0.1"
+    ),
+    "prometheus-3": (
+        "application/openmetrics-text;version=1.0.0;escaping=allow-utf-8;q=0.5,"
+        "application/openmetrics-text;version=0.0.1;q=0.4,"
+        "text/plain;version=1.0.0;escaping=allow-utf-8;q=0.3,"
+        "text/plain;version=0.0.4;q=0.2,*/*;q=0.1"
+    ),
+}
+CLASSIC_TEXT = "text/plain; version=0.0.4; charset=utf-8"
+
+
+@pytest.mark.parametrize("accept", PROMETHEUS_ACCEPT.values(), ids=PROMETHEUS_ACCEPT)
+def test_metrics_answer_prometheus_in_openmetrics(client: TestClient, accept: str) -> None:
+    assert client.post("/predict", json=FRAUD).status_code == 200
+    response = client.get("/metrics", headers={"accept": accept})
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(
+        "application/openmetrics-text; version=1.0.0; charset=utf-8"
+    )
     for name in ("prediction_requests_total", "prediction_drift_total", "model_info"):
         assert name in response.text
+    # Parsed with the OpenMetrics parser, which refuses the classic text format (control below).
+    found = {
+        sample.name: sample.value
+        for family in openmetrics_parser.text_string_to_metric_families(response.text)
+        for sample in family.samples
+        if not sample.labels
+    }
+    assert found["prediction_requests_total"] == 1
+
+
+def test_metrics_with_an_empty_accept_are_the_classic_text_format(client: TestClient) -> None:
+    assert client.post("/predict", json=FRAUD).status_code == 200
+    response = client.get("/metrics", headers={"accept": ""})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == CLASSIC_TEXT
+    for name in ("prediction_requests_total", "prediction_drift_total", "model_info"):
+        assert name in response.text
+    found = {
+        sample.name: sample.value
+        for family in text_string_to_metric_families(response.text)
+        for sample in family.samples
+        if not sample.labels
+    }
+    assert found["prediction_requests_total"] == 1
+    # Control: the OpenMetrics parser refuses this body, so the parse in the OpenMetrics test is
+    # what tells the two formats apart, not the presence of a sample name.
+    with pytest.raises(ValueError):  # noqa: PT011 - any refusal is the point
+        list(openmetrics_parser.text_string_to_metric_families(response.text))
 
 
 def test_one_log_line_per_prediction(

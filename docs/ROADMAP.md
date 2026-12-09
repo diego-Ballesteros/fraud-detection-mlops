@@ -511,7 +511,7 @@ direcciones, con las mismas reglas.
 | `run_interpretability.py` | Explica el artefacto: la compuerta de SHAP sobre la firma, las importancias globales lado a lado, ICE y PDP —`amount` también sobre su rango completo—, los cuatro casos locales con las cuentas del caso b, y adjunta figuras y tablas a la versión 1 del Model Registry | existe |
 | `run_monitoring.py` | Mide producción: el desempeño por ventanas de 24 steps al umbral fijo junto a la regla, por tipo de transacción, el precio de los fraudes que el modelo pierde, el criterio de degradación, el drift por PSI y KS, el reporte HTML de Evidently y su contraste con los instrumentos propios | existe |
 | `build_reference_baseline.py` | Lee solo la referencia y escribe `app/model/reference_baseline.json`: el percentil 99,9 por campo monetario y la tasa esperada de la regla de drift | existe |
-| `smoke_test_api.py` | Verifica una API viva (local, contenedor o Render) con casos conocidos; solo librería estándar, para correr en el runner del CD | fase 6 |
+| `smoke_test_api.py` | Verifica una API viva (local, contenedor o Render) con casos conocidos; solo librería estándar, para correr en el runner del CD | existe |
 | `simulate_traffic.py` | Envía filas de producción a la API, con control positivo opcional y etiquetas diferidas, y guarda un log local | fase 8 |
 | `run_online_drift_report.py` | Reporte de Evidently de las peticiones simuladas contra la referencia | fase 8 |
 | `batch_predict.py` | Despliegue batch: puntúa producción por lotes con el artefacto y escribe un CSV | fase 8 |

@@ -88,3 +88,49 @@ y sha256) se define una sola vez, en `config.py`, como `ARTIFACT_PATH`, y `regis
 `serving/artifact.py` verifica el sha256 sobre los bytes **antes** de deserializarlos. Un 422 con
 un número no finito terminaba en 500, y se corrigió en el mismo turno (ERR-028). La decisión no
 cambia.
+
+**Nota de estado (2026-12-08, turno 6C), decisiones del Arquitecto sobre la API.**
+
+*D8 se endurece: el tipo JSON también es contrato.* `TransactionRequest` pasa a `strict=True` y
+mantiene `extra="forbid"`. Medido a través de `TestClient`, es decir por JSON, sobre el modelo
+real, antes y después del cambio:
+
+| Petición (el ejemplo de la sección 5.2 con un campo cambiado) | Modo laxo (antes) | `strict=True` (ahora) |
+|---|---|---|
+| El ejemplo, sin cambios | 200 | 200 |
+| `"amount": 181000` (entero en un campo `number`) | 200 | 200, con la misma probabilidad |
+| `"step": true` | 200: se puntuó como `step` 1 | 422, `int_type` en `step` |
+| `"amount": "100"` | 200: se puntuó como un monto de 100, legítima | 422, `float_type` en `amount` |
+| `"step": 450.0` | 200 | 422, `int_type` en `step` |
+| `"step": "450"` | 200 | 422, `int_type` en `step` |
+
+En modo laxo un error del cliente se convertía en una predicción con 200. Los cuatro rechazos y
+la aceptación del entero los fijan `test_a_value_of_another_json_type_is_422_not_coerced` y
+`test_an_integer_in_a_float_field_is_accepted` (`tests/test_serving_app.py`). Un efecto en el
+contrato a nivel de esquema: `"NaN"` e `"Infinity"` escritos como texto ya no llegan a la
+comprobación de finitud; se rechazan antes, por tipo (`float_type`). Siguen siendo 422. El token
+JSON `NaN` sin comillas sigue rechazándose con `finite_number` (ERR-028).
+
+*`/metrics` negocia el formato.* El formato sale de
+`prometheus_client.exposition.choose_encoder` aplicado al `Accept` de la petición, y el
+content-type de la respuesta es el que devuelve ese encoder (`ServingMetrics.exposition`). Antes,
+toda respuesta salía con `CONTENT_TYPE_LATEST` de prometheus-client 0.26,
+`text/plain; version=1.0.0; charset=utf-8`, fuera cual fuera el `Accept`. Medido con
+prometheus-client 0.26.0:
+
+| `Accept` de la petición | Content-type de la respuesta |
+|---|---|
+| El de Prometheus 2.x | `application/openmetrics-text; version=1.0.0; charset=utf-8; escaping=underscores`, terminado en `# EOF` |
+| El de Prometheus 3.x | `application/openmetrics-text; version=1.0.0; charset=utf-8; escaping=allow-utf-8`, terminado en `# EOF` |
+| Vacío, o `*/*` | `text/plain; version=0.0.4; charset=utf-8` |
+
+Los dos `Accept` de Prometheus del test se escribieron a partir del código de scrape de
+Prometheus, no se capturaron de un scrape real. `choose_encoder` toma la primera entrada que
+soporta, en orden, así que los valores de `q` no cambian qué encoder responde. El scrape real se
+ve en la fase 8.
+
+*El contenedor.* El `Dockerfile`, el `.dockerignore` y las tareas `docker-build` y `docker-run`
+están escritos, pero **la imagen no se construyó en este turno**: la máquina de desarrollo no
+tiene Docker (ERR-029). Las mediciones del contenedor (tamaño, `ROOT_DIR`, ausencia de mlflow,
+usuario, smoke test, puerto por variable, memoria y `HEALTHCHECK`) van en la nota del turno que
+lo construya. Las decisiones no cambian.

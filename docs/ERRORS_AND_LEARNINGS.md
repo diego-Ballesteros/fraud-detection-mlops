@@ -806,6 +806,15 @@ correlativo.
   **Linux no está afectado:** Smart App Control y la integridad de código son mecanismos de
   Windows, y el CI corre en `ubuntu-latest`. Que esos 4 tests pasen allí no se verificó desde esta
   máquina (no tiene `gh`): lo muestra la corrida del CI del PR de la fase 6.
+- **Nota de estado (2026-12-08, turno 6C):** el bloqueo no se reprodujo. La medición inicial del
+  turno 6C (`uv run pytest`, a las 20:47) dio **348 tests en verde y ningún fallo**, y
+  `tests/test_registry.py` solo dio 10 en verde; `import lzma` carga con el mismo intérprete
+  (CPython 3.11.17, la carpeta `cpython-3.11-windows-x86_64-none` es una unión a
+  `cpython-3.11.17-windows-x86_64-none`). Smart App Control sigue en `On`. El evento más reciente
+  de `Microsoft-Windows-CodeIntegrity/Operational` es de las 19:20:35 (log circular, lleno, 1.022
+  registros): las corridas de este turno no dejaron ningún evento. **Por qué la política dejó de
+  bloquear `_lzma.pyd` no está determinado.** Mientras no se explique, un fallo de esos 4 tests en
+  local se sigue leyendo primero contra este log.
 
 ### ERR-028 · Un número no finito en la petición terminaba en 500 en vez de 422 · 2026-12-08
 
@@ -836,3 +845,32 @@ correlativo.
   (`docs/METHODOLOGY.md`, sección 6.4).
 - **Referencias:** ADR 0014 (D8), `src/fraud_detection/serving/app.py`,
   `tests/test_serving_app.py`.
+
+### ERR-029 · Docker no está instalado en la máquina de desarrollo · 2026-12-08
+
+- **Síntoma:** el primer paso del turno 6C, `docker version`, falla en las dos terminales:
+  `docker: command not found` en Git Bash y "El término 'docker' no se reconoce" en PowerShell.
+  No existe `C:\Program Files\Docker`, ningún programa instalado se llama Docker, y `wsl -l -v`
+  responde que el Subsistema de Windows para Linux no está instalado.
+- **Mecanismo:** el instalador de Docker Desktop 4.98.0 corrió el 2026-11-10 como instalación por
+  usuario y abortó en la comprobación de requisitos. `%LOCALAPPDATA%\Docker\install-log.txt`
+  dice: *"Required Windows features are not enabled: VirtualMachinePlatform"* y *"A per-user
+  installation cannot enable it, because that requires administrator privileges"*. Docker Desktop
+  corre sus contenedores Linux en una máquina virtual (WSL 2), y esa característica de Windows es
+  la que la permite. Sin ella el instalador no instaló nada. La carpeta
+  `%LOCALAPPDATA%\Docker` existe, pero solo guarda los logs del intento.
+- **Cómo se detectó:** la medición inicial que pide el prompt del turno 6C, antes de escribir el
+  `Dockerfile`.
+- **Corrección:** pendiente, porque necesita privilegios de administrador y un reinicio, y el
+  Ejecutor no tiene ninguna de las dos cosas. El propio instalador da dos caminos: correr
+  `wsl --install` en una PowerShell de administrador, reiniciar y volver a correr el instalador;
+  o elegir la instalación para todos los usuarios, que activa la característica. **Efecto:** el
+  `Dockerfile`, el `.dockerignore` y las tareas de Docker están escritos, pero no se
+  construyeron. Ninguna medición del contenedor existe todavía (ADR 0014, nota del turno 6C), y
+  el hito 6 no está cumplido.
+- **Defensa:** nivel 3. La protege la medición inicial de cada turno que usa Docker:
+  `docker version`, con cliente **y** servidor.
+- **Aprendizaje:** un requisito del plan ("Docker Desktop corriendo", `docs/ROADMAP.md`, fase 6) se
+  mide con el comando que lo usa, no se da por cumplido porque se intentó la instalación. Una
+  carpeta del instalador no prueba que la instalación terminó.
+- **Referencias:** `docs/ROADMAP.md` (fase 6), ADR 0014, `Dockerfile`.

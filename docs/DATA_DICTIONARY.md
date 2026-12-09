@@ -233,4 +233,7 @@ no la reemplaza.
 - **Rechazadas con 422**, porque no existen cuando se decide o no son mediciones: `nameOrig`,
   `nameDest`, `newbalanceOrig`, `newbalanceDest`, `isFlaggedFraud` e `isFraud`. También dan 422
   un campo faltante, un `type` fuera de la lista y un monto negativo, NaN o infinito.
+- **El tipo JSON también es contrato** (`strict=True`): un valor de otro tipo da 422 y no se
+  convierte. `"step": "450"`, `"step": true`, `"step": 450.0` y `"amount": "100"` se rechazan; un
+  entero en un campo `number` (`"amount": 181000`) se acepta.
 - La lista de `type` se toma de `data/schema.py` (`TRANSACTION_TYPES`), no se copia.

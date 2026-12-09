@@ -61,9 +61,18 @@ def test_a_negative_amount_is_refused(field: str) -> None:
 
 
 @pytest.mark.parametrize("field", MONEY_FIELDS)
-@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf, "NaN", "Infinity"])
-def test_nan_and_infinity_are_refused(field: str, value: Any) -> None:
+@pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+def test_nan_and_infinity_are_refused(field: str, value: float) -> None:
     assert errors_for({**EXAMPLE_REQUEST, field: value}) == [((field,), "finite_number")]
+
+
+@pytest.mark.parametrize("field", MONEY_FIELDS)
+@pytest.mark.parametrize("value", ["NaN", "Infinity", "100"])
+def test_a_number_written_as_text_is_refused_before_its_value_is_read(
+    field: str, value: str
+) -> None:
+    """Strict mode: a string is the wrong type for a money field, whatever number it spells."""
+    assert errors_for({**EXAMPLE_REQUEST, field: value}) == [((field,), "float_type")]
 
 
 @pytest.mark.parametrize("field", settings.MODEL_INPUT_COLUMNS)

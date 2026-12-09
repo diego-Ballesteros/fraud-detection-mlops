@@ -15,20 +15,25 @@ threshold's bucket and is also a fraud alert. ``fraud_alerts_total`` is the exac
 
 The JSON summary of ``/monitor`` reads these same samples back (``value``): there is no
 parallel counter that could disagree with what Prometheus scrapes.
+
+**The format is negotiated, and the content type is the encoder's own.** ``exposition`` hands
+the request's ``Accept`` header to ``prometheus_client.exposition.choose_encoder`` and answers
+with the body that encoder writes and the content type it returns, so the two cannot disagree.
+Prometheus 2.x and 3.x ask for OpenMetrics first and get it; a request with no ``Accept`` gets
+the classic text format, ``text/plain; version=0.0.4``. Both carry the same samples.
 """
 
 from dataclasses import dataclass
 from typing import Final
 
 from prometheus_client import (
-    CONTENT_TYPE_LATEST,
     CollectorRegistry,
     Counter,
     Gauge,
     Histogram,
     ProcessCollector,
-    generate_latest,
 )
+from prometheus_client.exposition import choose_encoder
 
 from fraud_detection.monitoring.performance import OPERATING_THRESHOLD
 
@@ -55,9 +60,6 @@ by the client. The low end is fine-grained because legitimate scores pile up nea
 
 UNMATCHED_PATH: Final[str] = "unmatched"
 """The ``path`` label of a request that matched no route, instead of its raw URL."""
-
-EXPOSITION_CONTENT_TYPE: Final[str] = CONTENT_TYPE_LATEST
-"""Content type of ``exposition``, the Prometheus text format of the installed client."""
 
 
 @dataclass(frozen=True)
@@ -152,9 +154,18 @@ class ServingMetrics:
             raise KeyError(f"No sample {sample!r} in the registry")
         return float(found)
 
-    def exposition(self) -> bytes:
-        """Every metric of the registry in the Prometheus text format."""
-        return generate_latest(self.registry)
+    def exposition(self, accept: str | None = None) -> tuple[bytes, str]:
+        """Every metric of the registry, in the format the ``Accept`` header asks for.
+
+        Args:
+            accept: The request's ``Accept`` header; ``None`` or empty means the classic text
+                format.
+
+        Returns:
+            The body and its content type, both from the encoder ``choose_encoder`` picked.
+        """
+        encoder, content_type = choose_encoder(accept or "")
+        return encoder(self.registry), content_type
 
 
 def create_metrics() -> ServingMetrics:
