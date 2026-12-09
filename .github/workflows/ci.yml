@@ -40,3 +40,61 @@ jobs:
 
       - name: Pytest
         run: uv run pytest -v
+
+  # The container measurements of turn 6D, repeated on Linux on every run (ADR 0014): the image
+  # builds, carries no ML library, runs as non-root, resolves libgomp, passes the smoke test on
+  # the default port and on PORT, stays under Render's 512 MB and reaches healthy. It builds and
+  # runs the image and never pushes it: publishing is the CD's job (phase 7).
+  # One step per check, so each is red or green on its own; the logic lives in
+  # .github/scripts/container_checks.sh, which also runs on a development machine. A check runs
+  # whenever what it needs exists (the image, the running container), so a single run reports
+  # every check instead of stopping at the first failure; any failed step still fails the job.
+  container:
+    name: Container image
+    runs-on: ubuntu-latest
+    env:
+      CHECKS: .github/scripts/container_checks.sh
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Build the image
+        id: build
+        run: bash "$CHECKS" build
+
+      - name: Inspect the image (ROOT_DIR, artifact, no ML libraries, non-root, libgomp)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash "$CHECKS" inspect
+
+      - name: Start the API and time the first 200 of /health
+        id: start
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash "$CHECKS" start
+
+      - name: Memory at rest and after 200 predictions
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: bash "$CHECKS" memory
+
+      - name: Smoke test against the container
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: bash "$CHECKS" smoke
+
+      - name: Negative control, a wrong commit must fail the smoke test
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: bash "$CHECKS" smoke-negative
+
+      - name: Port from PORT, as Render injects it
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash "$CHECKS" port
+
+      - name: HEALTHCHECK reaches healthy
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash "$CHECKS" health
+
+      - name: Container logs and job summary
+        if: always()
+        run: bash "$CHECKS" report
+
+      - name: Stop and remove the containers
+        if: always()
+        run: bash "$CHECKS" cleanup

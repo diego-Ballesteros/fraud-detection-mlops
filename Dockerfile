@@ -34,6 +34,14 @@ RUN uv sync --locked --no-default-groups --group api
 
 FROM python:3.11-slim AS runtime
 
+# The OpenMP runtime. LightGBM's lib_lightgbm.so (wheel 4.7.0) declares NEEDED libgomp.so.1,
+# the wheel does not bundle it and python:3.11-slim does not ship it: without it
+# `import lightgbm`, and so the unpickling of the model, fails (ADR 0014, turn 6D note).
+# Before the code, so this layer survives every commit.
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
 RUN useradd --system --user-group --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 
 # Same path as in the builder: the environment's scripts and the editable install point to

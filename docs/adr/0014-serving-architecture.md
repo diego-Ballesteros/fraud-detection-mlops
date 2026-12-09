@@ -134,3 +134,57 @@ están escritos, pero **la imagen no se construyó en este turno**: la máquina 
 tiene Docker (ERR-029). Las mediciones del contenedor (tamaño, `ROOT_DIR`, ausencia de mlflow,
 usuario, smoke test, puerto por variable, memoria y `HEALTHCHECK`) van en la nota del turno que
 lo construya. Las decisiones no cambian.
+
+**Nota de estado (2026-12-09, turno 6D): la imagen, construida y medida.** Docker Desktop 4.102.0
+con el backend WSL 2 (ERR-029, cerrado), motor 29.10.1 y almacén de imágenes de containerd. La
+imagen se construyó del árbol de trabajo de este turno con `GIT_SHA=f8d146e`, el commit `HEAD`.
+
+*`libgomp1` en la etapa final.* El `lib_lightgbm.so` de la rueda 4.7.0 declara `libgomp.so.1`, el
+runtime de OpenMP, la rueda no lo trae y `python:3.11-slim` (Debian trixie) tampoco. En la
+imagen construida con el `Dockerfile` del 6C, sin el paquete, `import lightgbm` falla con
+`OSError: libgomp.so.1: cannot open shared object file`, `ldd` da `libgomp.so.1 => not found`, y
+la API no arranca (*"Application startup failed"*), porque deserializar el modelo importa
+lightgbm. La rueda de scikit-learn sí trae una copia propia, renombrada por auditwheel
+(`scikit_learn.libs/libgomp-e985bcbb.so.1.0.0`), pero el cargador dinámico no la encuentra cuando
+busca `libgomp.so.1`. Con `apt-get install --no-install-recommends libgomp1` (14.2.0-19) y las
+listas de apt borradas, la capa ocupa 844 kB, `ldd` resuelve
+`/lib/x86_64-linux-gnu/libgomp.so.1` y lightgbm 4.7.0 importa.
+
+| Medición | Resultado |
+|---|---|
+| Build en frío, con la descarga de las imágenes base | 55,8 s, exit 0 |
+| Contexto que recibe el build | 42 archivos, 1.230.983 bytes (BuildKit: *"transferring context: 1.23MB"*), igual que la emulación del 6C. Exportado con `--output type=local`: no entran `.env`, `data/`, `.venv/`, `mlruns/`, `notebooks/` ni `.git`. El mismo `find` sobre el árbol de trabajo encuentra `.env`, `.git`, `.venv/` (1,2 GB), `data/` (735 MB) y `notebooks/` |
+| Tamaño sin comprimir (suma de las capas de `docker history`) | 715,4 MB (682,2 MiB); el entorno `/app/.venv` ocupa 546 MiB |
+| Tamaño comprimido | 215 MB según containerd; 213,6 MB con `docker save \| gzip` |
+| Lo que muestra `docker image ls` | 930 MB: con el almacén de containerd suma las capas desempaquetadas y los blobs comprimidos (715,4 + 215). Con el almacén clásico sería solo lo primero, así que esa cifra no se compara entre máquinas |
+| `settings.ROOT_DIR` y `ARTIFACT_PATH` | `/app` y `/app/app/model/fraud_detection_pipeline.pkl`, que existe |
+| `import` de mlflow, shap, optuna, evidently y matplotlib | Los cinco fallan con `ModuleNotFoundError`. Control: `import fastapi` sale con 0 |
+| `id -u` | 10001, el usuario `app` |
+| De `docker run -d -p 8000:8000` al primer 200 de `/health` | 3,7 s |
+| `smoke_test_api.py --expect-git-sha f8d146e` | 8 de 8 verificaciones, exit 0 |
+| Control negativo, `--expect-git-sha 0000000` | Exit 1: *"/info reports git_sha 'f8d146e', expected '0000000'"* |
+| `-e PORT=10000 -p 10000:10000` | Smoke 8 de 8; uvicorn escucha en `0.0.0.0:10000`, y dentro del contenedor el 8000 rechaza la conexión |
+| Memoria en reposo (`docker stats`) | 140,3 MiB, con el modelo cargado y ninguna predicción |
+| Memoria tras 200 predicciones, todas con 200 | 142,3 MiB según `docker stats`; RSS del proceso (`process_resident_memory_bytes`), 220 MiB |
+| `HEALTHCHECK` | Los dos contenedores llegan a `healthy`, también el de `PORT=10000` |
+| `docker stop` | uvicorn es el PID 1 (*"Started server process [1]"*). `docker stop` tarda 1,2 s, lejos de los 10 s tras los que llega el SIGKILL; el contenedor sale con 0 y el log termina en *"Application shutdown complete"* |
+
+*Las dos cifras de memoria miden cosas distintas.* `docker stats` informa la memoria del cgroup
+menos su caché de archivos inactiva: medido, 162.246.656 − 6.160.384 bytes = 148,8 MiB, la misma
+cifra que `docker stats` imprimió en ese momento. El RSS del proceso suma 132,6 MiB de memoria
+anónima y 87,2 MiB de páginas de archivos mapeados, las bibliotecas compartidas. El cgroup de ese
+contenedor solo tenía 12,8 MB de páginas de archivo. Que las demás se cargaran a la cuenta de los
+contenedores anteriores de la misma imagen, que las leyeron primero, **se infiere, no se midió**.
+Un contenedor nuevo en Render las pagaría, así que la cifra prudente es el RSS: 220 MiB, menos de
+la mitad de los 512 MB de la instancia gratuita.
+
+*El tamaño frente al hito 6.* El hito pide "menos de ~700 MB". La imagen pesa 715,4 MB, que son
+682,2 MiB: por encima en MB y por debajo en MiB. Este turno no lo resuelve.
+
+*El job `container` de `ci.yml`.* Repite en Linux todas las mediciones de la tabla salvo el
+contexto, con `IMAGE_TAG=ci`, y cada verificación hace fallar el job. La memoria falla desde
+512 MiB después de las 200 predicciones. El tamaño solo se reporta: decisión del humano
+(2026-12-09), porque el ~700 MB del hito es aproximado y la imagen ya está en el borde, y un
+umbral ahí sería ruido o un rojo inmediato. Se descartaron un umbral en los dos y ninguno. La
+lógica vive en `.github/scripts/container_checks.sh`, un paso del workflow por verificación.
+**Sus cifras en Linux, pendientes del log** de la primera corrida del CI.

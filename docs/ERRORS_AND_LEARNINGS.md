@@ -874,3 +874,22 @@ correlativo.
   mide con el comando que lo usa, no se da por cumplido porque se intentó la instalación. Una
   carpeta del instalador no prueba que la instalación terminó.
 - **Referencias:** `docs/ROADMAP.md` (fase 6), ADR 0014, `Dockerfile`.
+- **Nota de estado (2026-12-09, turno 6D): cerrado.** La causa es la registrada arriba: una
+  instalación por usuario no puede habilitar VirtualMachinePlatform, porque hacerlo exige
+  privilegios de administrador. **Resolución**, hecha por el humano: `wsl --install
+  --no-distribution` en una PowerShell de administrador, un reinicio, y después la instalación
+  por usuario de Docker Desktop con el backend WSL 2. Medido desde el repositorio:
+  `%LOCALAPPDATA%\Docker\install-log.txt` registra Docker Desktop 4.102.0 instalado con
+  `InstallerCli.exe --user -i` el 2026-12-09 entre las 03:37 y las 03:43 UTC, *"Checking
+  prerequisites"* sin el error de VirtualMachinePlatform, *"Selected backend mode: wsl-2"* e
+  *"Installation succeeded"*. `wsl -l -v` muestra la distribución `docker-desktop` corriendo en
+  la versión 2 (WSL 3.0.5), `docker version` responde con cliente y servidor 29.10.1, y `docker
+  run --rm hello-world` sale con 0. **El mismo síntoma con otro mecanismo**, en la medición
+  inicial de este turno: `docker: command not found` en el shell del Ejecutor, con Docker ya
+  instalado. El instalador agrega `%LOCALAPPDATA%\Programs\DockerDesktop\resources\bin` al PATH
+  del usuario (el componente `PathAction` del log), y un proceso copia las variables de entorno
+  cuando arranca. La sesión del Ejecutor, y cada shell que abre, había arrancado antes de la
+  instalación: el PATH del usuario tiene la entrada y el de la sesión no (medido). Con la carpeta
+  antepuesta al PATH, `docker` responde. Una terminal nueva no lo necesita. **Aprendizaje
+  agregado:** un `command not found` justo después de instalar algo se lee primero contra el
+  PATH del proceso, no contra la instalación.

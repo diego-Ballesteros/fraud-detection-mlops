@@ -80,7 +80,7 @@ como debe, si el modelo deja pasar los campos extra.
 |---|---|---|---|
 | `fastapi` | `>=0.146` | medido | La API REST, su validación y Swagger. Serie `0.x`: la minor en uso (ADR 0003), la del lock, 0.146.0, que ya estaba como transitiva de mlflow-skinny. En el piso resuelve con starlette 1.10.0 y pydantic 2.9.0, y pasa la prueba de arriba |
 | `prometheus-client` | `>=0.26` | medido | La exposición de métricas en `/metrics`. Serie `0.x`: la minor en uso; 0.26.0 es la que eligió el lock, sin dependencias propias. En el piso pasa la prueba de arriba |
-| `uvicorn` | `>=0.54` | medido | El servidor ASGI de la imagen. Serie `0.x`: la minor en uso, la del lock, 0.54.0, que ya estaba como transitiva de mlflow-skinny y de evidently. En el piso importa y construye su `Config` con la app; **no se levantó un servidor**: eso lo ejerce el turno 6C |
+| `uvicorn` | `>=0.54` | medido | El servidor ASGI de la imagen. Serie `0.x`: la minor en uso, la del lock, 0.54.0, que ya estaba como transitiva de mlflow-skinny y de evidently. En el piso importa y construye su `Config` con la app. El servidor se levantó por primera vez en el turno 6D, dentro de la imagen y con 0.54.0, que es el piso: el smoke test pasa contra él (ADR 0014, nota del turno 6D) |
 
 ## Grupo `dev`
 
