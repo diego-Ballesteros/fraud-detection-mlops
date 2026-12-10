@@ -87,8 +87,9 @@ from fraud_detection.models.tracking import (
 from fraud_detection.monitoring.performance import OPERATING_THRESHOLD, evaluate_rows
 from fraud_detection.tracking.mlflow_setup import configure_with_local_fallback
 
-ARTIFACT_SHA256: Final[str] = "41869ee0e5239ca66e0024a10bff4b727cf7ba0a6b6a8087a45da010de5d4ebd"
-"""The artifact ADR 0010 registered: the ``full`` model on production is this one."""
+ARTIFACT_SHA256: Final[str] = settings.ARTIFACT_SHA256
+"""The artifact ADR 0010 registered: the ``full`` model on production is this one.
+Re-exported from ``config``, its single definition."""
 
 TRIAL_5_FOLDS: Final[tuple[float, ...]] = (0.9914, 0.9956, 1.0, 1.0, 0.9978)
 """Trial 5's decision metric per temporal fold, as EVAL-010 records it (four decimals)."""

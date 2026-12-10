@@ -63,7 +63,7 @@ no importa mlflow, shap, optuna ni evidently, porque la imagen no los tiene (`CL
 |---|---|---|---|
 | `evidently` | `>=0.7.16,<0.8` | medido | Entró en la fase 4 por el reporte HTML de drift y desempeño (ADR 0012), con una medición previa: agrega 40 paquetes al lock (154 → 194), todos dependencias base, entre ellos un servidor web (litestar, uvicorn), nltk, statsmodels, plotly y un cliente de telemetría, y no cambia la versión de ninguno de los existentes. `uv add` escribió `>=0.7.23`, la última. La cota de mayor es la del ADR 0003 para la serie `0.x`: la API cambió entre parches de la 0.7. El piso se midió en el punto exacto, porque la política "la minor en uso" dejaba pasar configuraciones que fallan (ERR-020): 0.7.0 no resuelve (declara `numpy<2.1`, y shap 0.51 exige `numpy>=2`); los tests del reporte fallan en 0.7.1 y de 0.7.12 a 0.7.15, las versiones medidas, porque el `dict()` de un `Snapshot` no trae la clave `config` en sus métricas, y en 0.7.1 además `save_html` escribe un fragmento con iframe, no un documento; 0.7.16 pasa la suite. De 0.7.2 a 0.7.11 no se probaron una por una. Su telemetría la lee `DO_NOT_TRACK`, que `monitoring/report.py` fija antes de importarlo |
 | `matplotlib` | `>=3.8.4` | medido | Subió dos veces por la política del ADR 0003. Primero de 3.6 a 3.7: sin el VC++ Redistributable, `matplotlib.pyplot` 3.6.0 importado solo da `DLL load failed while importing _path`. Después a 3.8.4: con numpy 2.4.6, el que resuelve en los pisos desde que entraron mlflow y lightgbm, `matplotlib.pyplot` 3.7.0 no importa (`numpy.core.multiarray failed to import`), y con `>=3.8` el resolvedor elige 3.8.4, que importa y renderiza una figura. La nota sobre el backend inline (aclaración de alcance del encabezado) se midió en 3.7.0; el notebook no se corrió en 3.8.4 |
-| `mlflow` | `>=3.9,<4` | medido | La cota de mayor es la del ADR 0003: sin ella el resolvedor retrocede en silencio a mlflow 1.27.0. El piso subió de 3.0 a 3.9 por la política del ADR 0003 (un piso que admite una configuración que falla sube), con el punto exacto medido: con SQLAlchemy 2.1.5, la transitiva que se resuelve, mlflow 3.0.0 a 3.8.1 fallan al abrir el store sqlite (`cannot import name 'FallbackAsyncAdaptedQueuePool' from 'sqlalchemy.pool'`), y 3.9.0 pasa la suite. mlflow declara `pyarrow<26` |
+| `mlflow` | `>=3.10,<4` | medido | La cota de mayor es la del ADR 0003: sin ella el resolvedor retrocede en silencio a mlflow 1.27.0. El piso subió de 3.0 a 3.9 por la política del ADR 0003 (un piso que admite una configuración que falla sube), con el punto exacto medido: con SQLAlchemy 2.1.5, la transitiva que se resuelve, mlflow 3.0.0 a 3.8.1 fallan al abrir el store sqlite (`cannot import name 'FallbackAsyncAdaptedQueuePool' from 'sqlalchemy.pool'`), y 3.9.0 pasa la suite. En la fase 6 subió a 3.10 (decisión del humano, ADR 0015, nota del turno 6B): desde la separación en grupos, la resolución en los pisos elige 3.10.0 aunque 3.9.0 siga siendo alcanzable, y el piso declara lo que la verificación ejerce. El lock no cambió ninguna versión (fija 3.17.1). La suite completa todavía no corrió en 3.10.0. mlflow declara `pyarrow<26` |
 | `optuna` | `>=5.0` | medido | Inicio de la serie mayor en uso (ADR 0003); es la versión que eligió la resolución en seco del ADR 0002. En el piso, 5.0.0, un estudio con `TPESampler` corre. Entró para la búsqueda del turno 2B |
 | `shap` | `>=0.51` | medido | Entró en la fase 3 por `TreeExplainer` en modo path-dependent (ADR 0011). `uv add` escribió `>=0.51.0`, la última; la cota revisada es la minor en uso, por ser serie `0.x` (ADR 0003). La resolución en seco sin cota del ADR 0003 había elegido 0.50.0 para Python 3.11; la cota que escribe la herramienta excluye 0.50.0, y el lock eligió 0.51.0. Esa versión declara `numba<0.63` y `llvmlite<0.46` solo para macOS x86_64, así que el lock se bifurca ahí (numba 0.62.1, llvmlite 0.45.1 y numpy 2.3.5); en Windows sigue numba 0.68.0, llvmlite 0.50.0 y numpy 2.4.6. La rueda instalada es `cp311-cp311-win_amd64`. Declara `numpy>=2` |
 
@@ -80,7 +80,7 @@ como debe, si el modelo deja pasar los campos extra.
 |---|---|---|---|
 | `fastapi` | `>=0.146` | medido | La API REST, su validación y Swagger. Serie `0.x`: la minor en uso (ADR 0003), la del lock, 0.146.0, que ya estaba como transitiva de mlflow-skinny. En el piso resuelve con starlette 1.10.0 y pydantic 2.9.0, y pasa la prueba de arriba |
 | `prometheus-client` | `>=0.26` | medido | La exposición de métricas en `/metrics`. Serie `0.x`: la minor en uso; 0.26.0 es la que eligió el lock, sin dependencias propias. En el piso pasa la prueba de arriba |
-| `uvicorn` | `>=0.54` | medido | El servidor ASGI de la imagen. Serie `0.x`: la minor en uso, la del lock, 0.54.0, que ya estaba como transitiva de mlflow-skinny y de evidently. En el piso importa y construye su `Config` con la app; **no se levantó un servidor**: eso lo ejerce el turno 6C |
+| `uvicorn` | `>=0.54` | medido | El servidor ASGI de la imagen. Serie `0.x`: la minor en uso, la del lock, 0.54.0, que ya estaba como transitiva de mlflow-skinny y de evidently. En el piso importa y construye su `Config` con la app. El servidor se levantó por primera vez en el turno 6D, dentro de la imagen y con 0.54.0, que es el piso: el smoke test pasa contra él (ADR 0014, nota del turno 6D) |
 
 ## Grupo `dev`
 
@@ -118,7 +118,14 @@ entero (base y los tres grupos) resuelve en los pisos con 182 paquetes, pero **e
 con los grupos elige 3.10.0 aun sin ninguno de los requisitos nuevos, así que lo mueve la
 reorganización sola. Con `mlflow==3.9.0` como restricción el conjunto nuevo resuelve: es el orden
 de la resolución, no una incompatibilidad. Cómo ejercer el piso de mlflow en la próxima
-verificación queda pendiente de decisión (ADR 0015).
+verificación quedó pendiente de decisión (ADR 0015), y se decidió en el turno 6B: el piso sube a
+3.10 (nota siguiente).
+
+**Nota del turno 6B (2026-12-08).** Con el piso de mlflow en `>=3.10,<4`, la resolución en los
+pisos con los tres grupos (paso 1 de abajo) elige **mlflow 3.10.0**, el piso declarado, junto a
+fastapi 0.146.0, starlette 1.10.0, pydantic 2.9.0, prometheus-client 0.26.0, uvicorn 0.54.0 y
+httpx 0.28.0. Solo se resolvió: la suite no se instaló ni se corrió en los pisos en este turno, así
+que el código de `serving/` todavía no se ejerció en ellos.
 
 2026-10-21, al agregar evidently. La resolución en los pisos fija 181 paquetes, entre ellos
 evidently 0.7.16, junto a scikit-learn 1.4.2, pandas 2.2.2, lightgbm 4.1.0, mlflow 3.9.0, shap

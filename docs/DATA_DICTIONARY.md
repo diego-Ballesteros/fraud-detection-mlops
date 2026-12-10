@@ -210,3 +210,30 @@ filas `PAYMENT` tienen destino `M`, y ninguna fila de los otros cuatro tipos lo 
 Por eso **no se agrega un indicador de comercio**. En referencia sería idéntico, fila por
 fila, a `type == PAYMENT`, que el modelo ya tiene. `oldbalanceDest` entra igual, porque la
 causa de sus ceros de comercio ya está en `type` (ADR 0006).
+
+---
+
+## 5. Contrato de entrada de la API
+
+`POST /predict` recibe **exactamente** las cinco columnas crudas que lee el artefacto
+(`settings.MODEL_INPUT_COLUMNS`), todas `PRE_TRANSACTION` en la sección 1. La versión ejecutable
+del contrato es `src/fraud_detection/serving/contract.py` (ADR 0014, D8); esta tabla la explica y
+no la reemplaza.
+
+| Campo | Tipo JSON | Restricción | Ejemplo | Qué es | Cómo lo usa el modelo |
+|---|---|---|---|---|---|
+| `step` | integer | ≥ 1 | `450` | Hora de la simulación en que se solicita la transacción | Hora del día (`step mod 24`) → `hour_sin`, `hour_cos` |
+| `type` | string | `CASH_IN`, `CASH_OUT`, `DEBIT`, `PAYMENT` o `TRANSFER` | `"TRANSFER"` | Tipo de operación | One-hot de los cinco tipos |
+| `amount` | number | ≥ 0, finito | `181000.0` | Monto que se pide mover | `log1p` + RobustScaler; entra en la firma |
+| `oldbalanceOrg` | number | ≥ 0, finito | `181000.0` | Saldo del origen **antes** de la transacción | `log1p` + RobustScaler; entra en la firma |
+| `oldbalanceDest` | number | ≥ 0, finito | `0.0` | Saldo del destino **antes** de la transacción (0 en los merchants) | `log1p` + RobustScaler |
+
+- **Calculadas dentro del `Pipeline`, nunca por el cliente:** `amount_equals_origin_balance`,
+  `hour_sin` y `hour_cos` (sección 2).
+- **Rechazadas con 422**, porque no existen cuando se decide o no son mediciones: `nameOrig`,
+  `nameDest`, `newbalanceOrig`, `newbalanceDest`, `isFlaggedFraud` e `isFraud`. También dan 422
+  un campo faltante, un `type` fuera de la lista y un monto negativo, NaN o infinito.
+- **El tipo JSON también es contrato** (`strict=True`): un valor de otro tipo da 422 y no se
+  convierte. `"step": "450"`, `"step": true`, `"step": 450.0` y `"amount": "100"` se rechazan; un
+  entero en un campo `number` (`"amount": 181000`) se acepta.
+- La lista de `type` se toma de `data/schema.py` (`TRANSACTION_TYPES`), no se copia.

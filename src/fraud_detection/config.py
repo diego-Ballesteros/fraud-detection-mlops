@@ -68,6 +68,29 @@ class Settings(BaseSettings):
     ``models.registry``, which imports mlflow; ``registry`` re-exports it as ``ARTIFACT_PATH``.
     """
 
+    # The artifact's identity. Defined here, and only here, for the same reason as
+    # ARTIFACT_PATH: the API needs them and cannot import ``models.registry`` (mlflow) nor a
+    # script. ``registry`` and the scripts that used them re-export these objects.
+    ARTIFACT_SHA256: ClassVar[str] = (
+        "41869ee0e5239ca66e0024a10bff4b727cf7ba0a6b6a8087a45da010de5d4ebd"
+    )
+    """sha256 of ``ARTIFACT_PATH``'s bytes (ADR 0010). Whoever loads the artifact checks it."""
+
+    REGISTERED_MODEL_NAME: ClassVar[str] = "fraud-detection-pipeline"
+    """Name of the artifact in the MLflow Model Registry (ADR 0010)."""
+
+    ARTIFACT_VERSION: ClassVar[str] = "1"
+    """The registry version of ``ARTIFACT_PATH`` (ADR 0010)."""
+
+    MODEL_INPUT_COLUMNS: ClassVar[tuple[str, ...]] = (
+        "step",
+        "type",
+        "amount",
+        "oldbalanceOrg",
+        "oldbalanceDest",
+    )
+    """The raw columns the artifact reads, in order; every other column of a row is ignored."""
+
     mlflow_tracking_uri: str | None = None
     mlflow_tracking_username: str | None = None
     mlflow_tracking_password: SecretStr | None = None

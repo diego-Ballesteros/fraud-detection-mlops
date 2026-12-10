@@ -100,7 +100,7 @@ dev = [
 ml = [
     "evidently>=0.7.16,<0.8",
     "matplotlib>=3.8.4",
-    "mlflow>=3.9,<4",
+    "mlflow>=3.10,<4",
     "optuna>=5.0",
     "shap>=0.51",
 ]

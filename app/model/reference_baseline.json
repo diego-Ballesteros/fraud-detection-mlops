@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "quantile": 0.999,
+  "quantile_method": "inverted_cdf",
+  "cutoffs": {
+    "amount": 9407307.96,
+    "oldbalanceOrg": 26952888.93,
+    "oldbalanceDest": 32992038.3
+  },
+  "rows": 5787030,
+  "flagged_rows": 16359,
+  "expected_rate": 0.0028268386374357833,
+  "first_step": 1,
+  "last_step": 400
+}

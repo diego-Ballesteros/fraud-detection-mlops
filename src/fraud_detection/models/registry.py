@@ -55,25 +55,23 @@ CHOSEN_PARAMS: Final[Mapping[str, Any]] = MappingProxyType(
 )
 """Trial 5's LightGBM hyperparameters, as the study stored them (ADR 0010)."""
 
+# The artifact's path and identity are defined once, in ``config``, where the API can read them
+# without importing this module (mlflow). They are re-exported here, the same objects, so
+# callers keep importing them from here.
 ARTIFACT_PATH: Final[Path] = settings.ARTIFACT_PATH
 """Re-exported from ``config``, its single definition, so callers keep importing it from here."""
-REGISTERED_MODEL_NAME: Final[str] = "fraud-detection-pipeline"
-ARTIFACT_VERSION: Final[str] = "1"
-"""The registry version of ``ARTIFACT_PATH`` (ADR 0010)."""
+REGISTERED_MODEL_NAME: Final[str] = settings.REGISTERED_MODEL_NAME
+"""Re-exported from ``config``: the artifact's name in the Model Registry."""
+ARTIFACT_VERSION: Final[str] = settings.ARTIFACT_VERSION
+"""Re-exported from ``config``: the registry version of ``ARTIFACT_PATH`` (ADR 0010)."""
 
 ARTIFACT_SHA256_TAG: Final[str] = "artifact_sha256"
 """Version tag ``scripts/register_model.py`` writes: the sha256 of the registered artifact."""
 
 INTERPRETABILITY_FOLDER: Final[str] = "interpretability"
 """Folder of the version's run where its interpretability figures and tables go."""
-MODEL_INPUT_COLUMNS: Final[tuple[str, ...]] = (
-    "step",
-    "type",
-    "amount",
-    "oldbalanceOrg",
-    "oldbalanceDest",
-)
-"""The raw columns the artifact reads; every other column of a row is ignored."""
+MODEL_INPUT_COLUMNS: Final[tuple[str, ...]] = settings.MODEL_INPUT_COLUMNS
+"""Re-exported from ``config``: the raw columns the artifact reads; every other is ignored."""
 
 
 def chosen_model(random_state: int = settings.RANDOM_STATE) -> Any:

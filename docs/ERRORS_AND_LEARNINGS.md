@@ -794,3 +794,102 @@ correlativo.
   con `python -m`. Y una suite que falla antes de tocar nada se mide y se reporta antes de
   empezar: de otro modo, esos fallos se le atribuyen al cambio.
 - **Referencias:** ERR-023, `.pre-commit-config.yaml`, `docs/DEPENDENCIES.md`, ADR 0015.
+- **Nota de estado (2026-12-08, turno 6B):** el bloqueo de `_lzma.pyd`, con la evidencia del log.
+  La medición inicial del turno 6B (`uv run pytest`, 4 fallos y 256 tests en verde) dejó en
+  `Microsoft-Windows-CodeIntegrity/Operational`, a las 19:03:21, un par de eventos 3033 y 3077:
+  *"Code Integrity determined that a process (…\uv\python\cpython-3.11.17-windows-x86_64-none\python.exe)
+  attempted to load …\cpython-3.11.17-windows-x86_64-none\DLLs\_lzma.pyd that did not meet the
+  Enterprise signing level requirements"*, política `{0283ac0f-fff1-49ae-ada1-8a933130cad6}`. El
+  mecanismo es el de arriba: el intérprete que gestiona uv trae `_lzma.pyd` sin una firma que la
+  política acepte, y `mlflow.pyfunc` importa `lzma` al registrar un modelo. **Efecto:** fallan en
+  local exactamente los 4 tests de `tests/test_registry.py` que registran un modelo; ninguno más.
+  **Linux no está afectado:** Smart App Control y la integridad de código son mecanismos de
+  Windows, y el CI corre en `ubuntu-latest`. Que esos 4 tests pasen allí no se verificó desde esta
+  máquina (no tiene `gh`): lo muestra la corrida del CI del PR de la fase 6.
+- **Nota de estado (2026-12-08, turno 6C):** el bloqueo no se reprodujo. La medición inicial del
+  turno 6C (`uv run pytest`, a las 20:47) dio **348 tests en verde y ningún fallo**, y
+  `tests/test_registry.py` solo dio 10 en verde; `import lzma` carga con el mismo intérprete
+  (CPython 3.11.17, la carpeta `cpython-3.11-windows-x86_64-none` es una unión a
+  `cpython-3.11.17-windows-x86_64-none`). Smart App Control sigue en `On`. El evento más reciente
+  de `Microsoft-Windows-CodeIntegrity/Operational` es de las 19:20:35 (log circular, lleno, 1.022
+  registros): las corridas de este turno no dejaron ningún evento. **Por qué la política dejó de
+  bloquear `_lzma.pyd` no está determinado.** Mientras no se explique, un fallo de esos 4 tests en
+  local se sigue leyendo primero contra este log.
+
+### ERR-028 · Un número no finito en la petición terminaba en 500 en vez de 422 · 2026-12-08
+
+- **Síntoma:** `POST /predict` con el cuerpo crudo `{"amount": NaN, …}` respondía 500. El test
+  `test_nan_in_the_raw_body_is_422` falló con `ValueError: Out of range float values are not JSON
+  compliant`, lanzado desde `json/encoder.py`, y no con una aserción sobre el código.
+- **Mecanismo:** la validación sí funcionaba. `TransactionRequest` declara `allow_inf_nan=False`,
+  y Pydantic rechazó el valor con `finite_number`. El 500 nacía después, al escribir el 422: el
+  manejador por defecto de FastAPI (`request_validation_exception_handler`) devuelve los errores
+  con el valor recibido en `input`, y el `JSONResponse` de Starlette serializa con
+  `json.dumps(..., allow_nan=False)`. Con `input` igual a `nan`, renderizar el 422 lanza
+  `ValueError`, y el cliente recibe un 500. Pasa con `NaN`, `Infinity`, `-Infinity` y con `1e400`,
+  que `json.loads` convierte en `inf` al leer el cuerpo. Un test que valida el modelo Pydantic
+  directamente, sin HTTP, no lo puede ver: el rechazo es correcto, y lo que falla es la respuesta.
+- **Cómo se detectó:** el test de la API con `TestClient`, escrito para el requisito "NaN e
+  infinito se rechazan" a nivel HTTP, además del test del contrato.
+- **Corrección:** `serving/app.py` registra para `RequestValidationError` el mismo manejador de
+  FastAPI (`422`, `{"detail": jsonable_encoder(exc.errors())}`), con los floats no finitos del eco
+  escritos como texto (`json_safe`: `"nan"`, `"inf"`, `"-inf"`). El resto del cuerpo del 422 no
+  cambia.
+- **Defensa:** nivel 2.
+  `test_non_finite_numbers_in_the_raw_body_are_422_not_500` manda los cuatro casos por HTTP y
+  exige 422, el campo y el tipo de error, y que el middleware haya contado un 422 y ningún 500.
+  Su control: sin el manejador, los cuatro casos fallan (medido).
+- **Aprendizaje:** un rechazo correcto no garantiza una respuesta correcta; la respuesta de error
+  también se serializa, y lo hace con el valor que provocó el error. Un requisito de validación se
+  prueba por la interfaz que usa el cliente, no solo contra el esquema
+  (`docs/METHODOLOGY.md`, sección 6.4).
+- **Referencias:** ADR 0014 (D8), `src/fraud_detection/serving/app.py`,
+  `tests/test_serving_app.py`.
+
+### ERR-029 · Docker no está instalado en la máquina de desarrollo · 2026-12-08
+
+- **Síntoma:** el primer paso del turno 6C, `docker version`, falla en las dos terminales:
+  `docker: command not found` en Git Bash y "El término 'docker' no se reconoce" en PowerShell.
+  No existe `C:\Program Files\Docker`, ningún programa instalado se llama Docker, y `wsl -l -v`
+  responde que el Subsistema de Windows para Linux no está instalado.
+- **Mecanismo:** el instalador de Docker Desktop 4.98.0 corrió el 2026-11-10 como instalación por
+  usuario y abortó en la comprobación de requisitos. `%LOCALAPPDATA%\Docker\install-log.txt`
+  dice: *"Required Windows features are not enabled: VirtualMachinePlatform"* y *"A per-user
+  installation cannot enable it, because that requires administrator privileges"*. Docker Desktop
+  corre sus contenedores Linux en una máquina virtual (WSL 2), y esa característica de Windows es
+  la que la permite. Sin ella el instalador no instaló nada. La carpeta
+  `%LOCALAPPDATA%\Docker` existe, pero solo guarda los logs del intento.
+- **Cómo se detectó:** la medición inicial que pide el prompt del turno 6C, antes de escribir el
+  `Dockerfile`.
+- **Corrección:** pendiente, porque necesita privilegios de administrador y un reinicio, y el
+  Ejecutor no tiene ninguna de las dos cosas. El propio instalador da dos caminos: correr
+  `wsl --install` en una PowerShell de administrador, reiniciar y volver a correr el instalador;
+  o elegir la instalación para todos los usuarios, que activa la característica. **Efecto:** el
+  `Dockerfile`, el `.dockerignore` y las tareas de Docker están escritos, pero no se
+  construyeron. Ninguna medición del contenedor existe todavía (ADR 0014, nota del turno 6C), y
+  el hito 6 no está cumplido.
+- **Defensa:** nivel 3. La protege la medición inicial de cada turno que usa Docker:
+  `docker version`, con cliente **y** servidor.
+- **Aprendizaje:** un requisito del plan ("Docker Desktop corriendo", `docs/ROADMAP.md`, fase 6) se
+  mide con el comando que lo usa, no se da por cumplido porque se intentó la instalación. Una
+  carpeta del instalador no prueba que la instalación terminó.
+- **Referencias:** `docs/ROADMAP.md` (fase 6), ADR 0014, `Dockerfile`.
+- **Nota de estado (2026-12-09, turno 6D): cerrado.** La causa es la registrada arriba: una
+  instalación por usuario no puede habilitar VirtualMachinePlatform, porque hacerlo exige
+  privilegios de administrador. **Resolución**, hecha por el humano: `wsl --install
+  --no-distribution` en una PowerShell de administrador, un reinicio, y después la instalación
+  por usuario de Docker Desktop con el backend WSL 2. Medido desde el repositorio:
+  `%LOCALAPPDATA%\Docker\install-log.txt` registra Docker Desktop 4.102.0 instalado con
+  `InstallerCli.exe --user -i` el 2026-12-09 entre las 03:37 y las 03:43 UTC, *"Checking
+  prerequisites"* sin el error de VirtualMachinePlatform, *"Selected backend mode: wsl-2"* e
+  *"Installation succeeded"*. `wsl -l -v` muestra la distribución `docker-desktop` corriendo en
+  la versión 2 (WSL 3.0.5), `docker version` responde con cliente y servidor 29.10.1, y `docker
+  run --rm hello-world` sale con 0. **El mismo síntoma con otro mecanismo**, en la medición
+  inicial de este turno: `docker: command not found` en el shell del Ejecutor, con Docker ya
+  instalado. El instalador agrega `%LOCALAPPDATA%\Programs\DockerDesktop\resources\bin` al PATH
+  del usuario (el componente `PathAction` del log), y un proceso copia las variables de entorno
+  cuando arranca. La sesión del Ejecutor, y cada shell que abre, había arrancado antes de la
+  instalación: el PATH del usuario tiene la entrada y el de la sesión no (medido). Con la carpeta
+  antepuesta al PATH, `docker` responde. Una terminal nueva no lo necesita. **Aprendizaje
+  agregado:** un `command not found` justo después de instalar algo se lee primero contra el
+  PATH del proceso, no contra la instalación.
