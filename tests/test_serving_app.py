@@ -24,6 +24,7 @@ from fraud_detection.monitoring.performance import OPERATING_THRESHOLD
 from fraud_detection.serving.app import GIT_SHA_ENV, IMAGE_TAG_ENV, create_app
 from fraud_detection.serving.artifact import ArtifactIntegrityError
 from fraud_detection.serving.baseline import ReferenceBaseline
+from fraud_detection.serving.contract import OUTCOMES
 from fraud_detection.serving.metrics import UNMATCHED_PATH
 
 FRAUD = {
@@ -284,6 +285,9 @@ def test_monitor_reads_the_same_counters(client: TestClient) -> None:
         "expected_drift_percentage": 100.0 * SYNTHETIC.expected_rate,
         "fraud_alerts": 3,
         "fraud_alert_percentage": 100.0 * 3 / 7,
+        "feedback_received": 0,
+        "recall_online": None,
+        "precision_online": None,
         "model": {
             "name": settings.REGISTERED_MODEL_NAME,
             "registry_version": settings.ARTIFACT_VERSION,
@@ -419,3 +423,166 @@ def test_the_default_paths_serve_the_committed_baseline() -> None:
         assert monitor["expected_drift_percentage"] == 100.0 * committed.expected_rate
         body = started.post("/predict", json=FRAUD).json()
         assert body["out_of_reference_fields"] == list(committed.out_of_reference_fields(FRAUD))
+
+
+# --- /feedback: the delayed label --------------------------------------------------------------
+
+
+def predict_id(client: TestClient, payload: dict[str, Any]) -> str:
+    response = client.post("/predict", json=payload)
+    assert response.status_code == 200
+    return str(response.json()["request_id"])
+
+
+def feedback_samples(client: TestClient) -> dict[str, float]:
+    found = samples(client)
+    return {
+        outcome: sample(found, "prediction_feedback_total", outcome=outcome) for outcome in OUTCOMES
+    }
+
+
+def test_metrics_expose_the_four_outcomes_at_zero_before_any_label(client: TestClient) -> None:
+    """Born at 0 (ERR-032): Prometheus must see each series before its first increment."""
+    assert feedback_samples(client) == {"tp": 0, "fp": 0, "fn": 0, "tn": 0}
+    # Control: the parse reads a real value, not a default. One label moves exactly one series.
+    client.post("/feedback", json={"request_id": predict_id(client, FRAUD), "is_fraud": True})
+    assert feedback_samples(client) == {"tp": 1, "fp": 0, "fn": 0, "tn": 0}
+
+
+@pytest.mark.parametrize(
+    ("payload", "real", "outcome"),
+    [
+        (FRAUD, True, "tp"),
+        (FRAUD, False, "fp"),
+        (LEGITIMATE, True, "fn"),
+        (LEGITIMATE, False, "tn"),
+    ],
+)
+def test_a_label_lands_in_its_outcome(
+    client: TestClient, payload: dict[str, Any], real: bool, outcome: str
+) -> None:
+    request_id = predict_id(client, payload)
+    response = client.post("/feedback", json={"request_id": request_id, "is_fraud": real})
+    assert response.status_code == 200
+    assert response.json() == {
+        "request_id": request_id,
+        "outcome": outcome,
+        "predicted_is_fraud": payload is FRAUD,
+        "is_fraud": real,
+    }
+    counts = feedback_samples(client)
+    assert counts == {name: float(name == outcome) for name in OUTCOMES}
+
+
+def test_an_unknown_request_id_is_404_and_counts_nothing(client: TestClient) -> None:
+    predict_id(client, FRAUD)
+    response = client.post("/feedback", json={"request_id": str(uuid.uuid4()), "is_fraud": True})
+    assert response.status_code == 404
+    assert sum(feedback_samples(client).values()) == 0
+
+
+def test_a_second_label_is_409_and_the_first_stands(client: TestClient) -> None:
+    request_id = predict_id(client, FRAUD)
+    first = client.post("/feedback", json={"request_id": request_id, "is_fraud": True})
+    again = client.post("/feedback", json={"request_id": request_id, "is_fraud": False})
+    assert (first.status_code, again.status_code) == (200, 409)
+    assert feedback_samples(client) == {"tp": 1, "fp": 0, "fn": 0, "tn": 0}
+
+
+def test_a_discarded_prediction_is_404(baseline_path: Path) -> None:
+    with TestClient(create_app(baseline_path=baseline_path, feedback_capacity=2)) as small:
+        oldest, kept_1, kept_2 = (predict_id(small, LEGITIMATE) for _ in range(3))
+        assert (
+            small.post("/feedback", json={"request_id": oldest, "is_fraud": False}).status_code
+            == 404
+        )
+        for kept in (kept_1, kept_2):
+            assert (
+                small.post("/feedback", json={"request_id": kept, "is_fraud": False}).status_code
+                == 200
+            )
+        assert feedback_samples(small) == {"tp": 0, "fp": 0, "fn": 0, "tn": 2}
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"is_fraud": True},
+        {"request_id": "VALID"},
+        {"request_id": "not-a-uuid", "is_fraud": True},
+        {"request_id": 12345, "is_fraud": True},
+        {"request_id": "VALID", "is_fraud": 1},
+        {"request_id": "VALID", "is_fraud": "true"},
+        {"request_id": "VALID", "is_fraud": None},
+        {"request_id": "VALID", "is_fraud": True, "fraud_probability": 0.9},
+    ],
+    ids=[
+        "no-request-id",
+        "no-label",
+        "malformed-id",
+        "integer-id",
+        "integer-label",
+        "string-label",
+        "null-label",
+        "extra-field",
+    ],
+)
+def test_an_invalid_feedback_body_is_422_and_counts_nothing(
+    client: TestClient, body: dict[str, Any]
+) -> None:
+    request_id = predict_id(client, FRAUD)
+    filled = {key: request_id if value == "VALID" else value for key, value in body.items()}
+    assert client.post("/feedback", json=filled).status_code == 422
+    assert sum(feedback_samples(client).values()) == 0
+    # Control: the same prediction still accepts a valid label, so the 422 was the body's.
+    valid = client.post("/feedback", json={"request_id": request_id, "is_fraud": True})
+    assert valid.status_code == 200
+
+
+def test_the_label_never_travels_in_predict(client: TestClient) -> None:
+    for label in ("is_fraud", "isFraud"):
+        assert client.post("/predict", json={**FRAUD, label: True}).status_code == 422
+
+
+def test_monitor_reads_the_feedback_counters(client: TestClient) -> None:
+    labels = [(FRAUD, True)] * 3 + [(FRAUD, False)] + [(LEGITIMATE, True)] * 2
+    labels += [(LEGITIMATE, False)] * 4
+    for payload, real in labels:
+        request_id = predict_id(client, payload)
+        assert (
+            client.post("/feedback", json={"request_id": request_id, "is_fraud": real}).status_code
+            == 200
+        )
+    monitor = client.get("/monitor").json()
+    counts = feedback_samples(client)
+    assert counts == {"tp": 3, "fp": 1, "fn": 2, "tn": 4}
+    assert monitor["feedback_received"] == sum(counts.values()) == 10
+    assert monitor["recall_online"] == counts["tp"] / (counts["tp"] + counts["fn"]) == 3 / 5
+    assert monitor["precision_online"] == counts["tp"] / (counts["tp"] + counts["fp"]) == 3 / 4
+
+
+def test_monitor_has_no_recall_without_frauds_labelled(client: TestClient) -> None:
+    """Only legitimate labels: recall has no denominator, precision neither (no alert labelled)."""
+    request_id = predict_id(client, LEGITIMATE)
+    client.post("/feedback", json={"request_id": request_id, "is_fraud": False})
+    monitor = client.get("/monitor").json()
+    assert monitor["feedback_received"] == 1
+    assert (monitor["recall_online"], monitor["precision_online"]) == (None, None)
+
+
+def test_one_log_line_per_label(client: TestClient, capsys: pytest.CaptureFixture[str]) -> None:
+    request_id = predict_id(client, LEGITIMATE)
+    capsys.readouterr()
+    client.post("/feedback", json={"request_id": request_id, "is_fraud": True})
+    lines = [
+        json.loads(line) for line in capsys.readouterr().out.splitlines() if line.startswith("{")
+    ]
+    assert lines == [{"event": "feedback", "request_id": request_id, "outcome": "fn"}]
+
+
+def test_before_startup_feedback_is_unavailable(baseline_path: Path) -> None:
+    not_started = TestClient(create_app(baseline_path=baseline_path))
+    response = not_started.post(
+        "/feedback", json={"request_id": str(uuid.uuid4()), "is_fraud": True}
+    )
+    assert response.status_code == 503

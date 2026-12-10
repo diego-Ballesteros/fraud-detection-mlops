@@ -18,10 +18,17 @@ an integer in a float field (``"amount": 181000``), which loses nothing. ``"step
 
 **The domain of ``type``** is taken from ``data.schema.TRANSACTION_TYPES``, not copied: the
 schema the model was trained under and the API accept the same five values.
+
+**The delayed label** (``/feedback``) has its own contract, ``FeedbackRequest``: the
+``request_id`` a prediction returned and the real ``is_fraud``, nothing else. The label never
+travels in ``/predict``. It is strict too, with one exception: FastAPI validates the parsed
+body in Python mode, where a strict ``UUID`` field refuses every string, so a valid
+``request_id`` would be a 422 (docs/ERRORS_AND_LEARNINGS.md, ERR-033). ``request_id`` alone is
+lax: a UUID string parses, and an integer or a malformed string is still a 422.
 """
 
 import uuid
-from typing import Any, Final
+from typing import Any, Final, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -112,3 +119,39 @@ class PredictionResponse(BaseModel):
         )
     )
     model: ModelIdentity
+
+
+Outcome = Literal["tp", "fp", "fn", "tn"]
+"""Where a labelled prediction lands in the confusion matrix, at the API's threshold."""
+
+OUTCOMES: Final[tuple[Outcome, ...]] = ("tp", "fp", "fn", "tn")
+"""Every outcome, in a fixed order: the label values ``prediction_feedback_total`` is born with."""
+
+
+class FeedbackRequest(BaseModel):
+    """The real label of a past prediction, identified by the ``request_id`` it returned."""
+
+    model_config = ConfigDict(
+        extra="forbid",
+        strict=True,
+        json_schema_extra={
+            "examples": [{"request_id": "5d0c3b9e-8f1a-4c2e-9a4b-7e6f1d2c3b4a", "is_fraud": True}]
+        },
+    )
+
+    request_id: uuid.UUID = Field(
+        strict=False,
+        description="The request_id that POST /predict returned for that transaction.",
+    )
+    is_fraud: bool = Field(description="Whether the transaction was really fraud.")
+
+
+class FeedbackResponse(BaseModel):
+    """What the label made of the prediction: its cell of the confusion matrix."""
+
+    request_id: uuid.UUID = Field(description="The prediction the label was matched to.")
+    outcome: Outcome = Field(
+        description="tp, fp, fn or tn: the predicted is_fraud against the real one."
+    )
+    predicted_is_fraud: bool = Field(description="What the API predicted for that request.")
+    is_fraud: bool = Field(description="The real label that was received.")

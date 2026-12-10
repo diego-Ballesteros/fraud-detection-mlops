@@ -121,3 +121,43 @@ midió en este turno.
 - El script vuelve a leer el JSON que escribió y se detiene si no es igual a lo que construyó.
 - Los cortes y la tasa del test de cálculo a mano (`tests/test_serving_baseline.py`) se calculan
   en su docstring: 2.000 filas, cortes 1.998, 100 y 6, y 3 filas marcadas.
+
+**Nota de estado (2026-12-09, turno 8B): el factor del control positivo, medido.** El ROADMAP
+planeaba multiplicar `amount` por 3. El criterio del turno: el factor es el **menor de 3, 5 y 10**
+cuya tasa de filas fuera de referencia, sobre las filas de producción con `amount` multiplicado
+por ese factor, llegue al menos a **5 veces la tasa esperada** (0,2827% × 5 = 1,4134%). Se midió
+offline, sin pasar por la API: las 575.590 filas de producción (steps 401 a 743, leídas con
+`read_production`) pasan por `ReferenceBaseline.flags`, la misma comparación que la API aplica a
+cada petición, con los cortes de `app/model/reference_baseline.json`. Nada se recalculó.
+
+| Factor | Filas marcadas | Tasa | Veces la esperada | Filas con `amount` sobre su corte | ¿Llega a 1,4134%? |
+|---|---|---|---|---|---|
+| Sin desplazamiento | 1.652 | 0,2870% | 1,02 | 238 | — |
+| ×3 | 3.356 | 0,5831% | 2,06 | 1.963 | no |
+| ×5 | 5.661 | 0,9835% | 3,48 | 4.286 | no |
+| ×10 | 13.270 | 2,3055% | 8,16 | 11.947 | sí |
+
+- **Factor elegido: ×10.** Es el que usan `scripts/simulate_traffic.py --shift amount=10
+  --shift-from 0.5` y la evidencia del turno 8D.
+- **El dato que faltaba**, la tasa observada sobre producción: 0,2870%, 1,02 veces la esperada.
+  En estos tres campos, producción se parece a la referencia, así que la corrida sin
+  desplazamiento tiene que mostrar la tasa plana cerca de la esperada.
+- **Medido contra la API de compose**, con 3.000 filas de producción (las mismas en las dos
+  corridas, `settings.RANDOM_STATE`) y la tasa observada en las respuestas de `/predict`:
+
+  | Corrida y tramo | Filas | Fuera de referencia | Tasa (IC 95%, Wilson) | Veces la esperada |
+  |---|---|---|---|---|
+  | A, sin desplazamiento | 3.000 | 9 | 0,300% (0,158%–0,569%) | 1,06 |
+  | B, primera mitad, sin desplazar | 1.500 | 3 | 0,200% (0,068%–0,586%) | 0,71 |
+  | B, segunda mitad, `amount` ×10 | 1.500 | 36 | 2,400% (1,739%–3,305%) | 8,49 |
+
+  El intervalo de A y el de la primera mitad de B contienen la esperada, 0,2827%; el de la
+  segunda mitad de B queda entero por encima de 5 veces la esperada. Prometheus contó lo mismo que
+  las respuestas: `prediction_drift_total` 9 después de A y 48 después de B.
+- **El desplazamiento también mueve al modelo, y eso no es degradación.** Multiplicar `amount` por
+  10 rompe la firma del fraude del simulador, `amount = oldbalanceOrg`: un `TRANSFER` que vacía la
+  cuenta pasa a mover 10 veces el saldo, algo que PaySim no genera. De los 18 fraudes de la mitad
+  desplazada de B, 17 cumplían la firma antes del desplazamiento, y el modelo marcó 1, cuando sobre
+  las mismas filas sin desplazar (corrida A) había marcado los 18. El recall en línea de esa mitad
+  cae a 0,056 (1 de 18) y la precisión a 0,25 (1 de 4 alertas). Es el modelo leyendo filas
+  sintéticas imposibles, no un cambio del mundo, y la evidencia del turno 8D lo declara así.

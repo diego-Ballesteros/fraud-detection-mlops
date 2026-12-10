@@ -143,3 +143,23 @@ Docker Desktop 4.102.0, motor 29.10.1, Compose v5.8.1, con la imagen construida 
 - Mientras el job de Render está activo, la instancia de Render no se duerme. Por eso se activa
   solo durante la captura.
 - **Pendiente para el turno 8C:** Evidently, con su reporte en línea, completa este ADR.
+
+**Nota de estado (2026-12-09, turno 8B): recall y precisión en línea, y un test del dashboard.**
+
+- **Dos paneles nuevos en la fila "Modelo"**: *Recall en línea* y *Precisión en línea*, de tipo
+  stat, sobre el rango de tiempo del dashboard: `tp` sobre `tp + fn` (o `tp + fp`), con el conteo
+  de fraudes (o alertas) etiquetados al lado. Cada término es el contador
+  `prediction_feedback_total` al final del rango menos el del principio
+  (`max_over_time - min_over_time`). No sale de `increase()`, que extrapola: infló el conteo y
+  sesgó el cociente (ERR-034). Es exacto mientras la API no se reinicie dentro del rango. Las
+  etiquetas son las diferidas del simulador (`/feedback`, ADR 0014, nota del turno 8B), y la
+  descripción lo dice.
+  La fila "Aplicación" baja 6 unidades; el dashboard tiene ahora 11 paneles con datos.
+- **`tests/test_dashboard.py`** verifica el JSON sin Grafana: que cada métrica de cada consulta
+  exista en el catálogo de `serving/metrics.py` (leído del registro que arma `create_metrics`) o
+  entre las métricas de proceso de `ProcessCollector`, que cada panel tenga descripción y unidad,
+  y que todo datasource sea el uid provisionado. Cada verificación corre antes contra una copia
+  rota del dashboard: una métrica inventada, un panel sin descripción, otro sin unidad y otro uid
+  hacen fallar la verificación. La lista de métricas de proceso se comparó con lo que expone
+  `ProcessCollector` en el contenedor de la API, en Linux: las seis, iguales. Ese test se salta en
+  Windows, porque el colector lee `/proc`, y corre en el CI.

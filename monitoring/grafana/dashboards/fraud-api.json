@@ -242,11 +242,123 @@
       }
     },
     {
+      "id": 13,
+      "type": "stat",
+      "title": "Recall en línea",
+      "description": "Recall en línea con etiquetas diferidas del simulador: de los fraudes cuya etiqueta real llegó por POST /feedback en el rango de tiempo del dashboard, la fracción que el modelo marcó al umbral de operación (0,4278). Es tp sobre tp + fn, contados en prediction_feedback_total como el valor del contador al final del rango menos el del principio. Las etiquetas las envía scripts/simulate_traffic.py --feedback después de cada predicción, con el isFraud de la fila de producción; no son etiquetas de clientes reales. Unidad: fracción de los fraudes etiquetados; al lado, cuántos fraudes etiquetados hay (conteo, sin unidad), que es lo que dice cuánto pesa cada uno. Las dos cifras son exactas mientras la API no se reinicie dentro del rango; si se reinicia, el contador vuelve a 0 y las cuentas quedan cortas. No salen de increase(), que extrapola hasta los bordes del rango: infla el conteo cuando el tráfico se detuvo antes del final, y sesga el cociente cuando una serie empieza el rango en 0 y la otra no (docs/ERRORS_AND_LEARNINGS.md, ERR-034). Para leerlo: sobre producción completa, al umbral fijo, el recall fue 0,9976 (3.727 de 3.736; EVAL-011) y en la validación de referencia 0,9970 ± 0,0036 (EVAL-009). Con pocos fraudes la dispersión es grande: con 19, un solo fraude perdido baja el recall a 0,947. Sin fraudes etiquetados en el rango no hay dato: 0 de 0 no es 0%. Si la API se reinicia, el contador vuelve a 0 y las predicciones anteriores ya no aceptan etiqueta.",
+      "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 0, "y": 24 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
+          "expr": "sum(max_over_time(prediction_feedback_total{job=\"$job\",outcome=\"tp\"}[$__range]) - min_over_time(prediction_feedback_total{job=\"$job\",outcome=\"tp\"}[$__range])) / (sum(max_over_time(prediction_feedback_total{job=\"$job\",outcome=~\"tp|fn\"}[$__range]) - min_over_time(prediction_feedback_total{job=\"$job\",outcome=~\"tp|fn\"}[$__range])) > 0)",
+          "instant": true,
+          "range": false,
+          "legendFormat": "recall"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
+          "expr": "sum(max_over_time(prediction_feedback_total{job=\"$job\",outcome=~\"tp|fn\"}[$__range]) - min_over_time(prediction_feedback_total{job=\"$job\",outcome=~\"tp|fn\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "fraudes etiquetados"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "min": 0,
+          "max": 1,
+          "color": { "mode": "fixed", "fixedColor": "blue" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              { "id": "unit", "value": "none" },
+              { "id": "decimals", "value": 0 },
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "text" } }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "orientation": "vertical",
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 14,
+      "type": "stat",
+      "title": "Precisión en línea",
+      "description": "Precisión en línea con etiquetas diferidas del simulador: de las alertas (score igual o mayor que 0,4278) cuya etiqueta real llegó por POST /feedback en el rango de tiempo del dashboard, la fracción que era fraude. Es tp sobre tp + fp, contados en prediction_feedback_total como el valor del contador al final del rango menos el del principio, igual que en el panel de recall y con el mismo límite: exacto mientras la API no se reinicie dentro del rango (ERR-034). Las etiquetas las envía scripts/simulate_traffic.py --feedback, con el isFraud de la fila de producción; no son etiquetas de clientes reales. Unidad: fracción de las alertas etiquetadas; al lado, cuántas alertas etiquetadas hay (conteo, sin unidad). Para leerla: sobre producción completa la precisión fue 0,9997, un falso positivo en 3.728 alertas (EVAL-011); una marca al azar tendría la prevalencia, 0,649%. Sin alertas etiquetadas en el rango no hay dato: 0 de 0 no es 0%.",
+      "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
+      "gridPos": { "h": 6, "w": 12, "x": 12, "y": 24 },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
+          "expr": "sum(max_over_time(prediction_feedback_total{job=\"$job\",outcome=\"tp\"}[$__range]) - min_over_time(prediction_feedback_total{job=\"$job\",outcome=\"tp\"}[$__range])) / (sum(max_over_time(prediction_feedback_total{job=\"$job\",outcome=~\"tp|fp\"}[$__range]) - min_over_time(prediction_feedback_total{job=\"$job\",outcome=~\"tp|fp\"}[$__range])) > 0)",
+          "instant": true,
+          "range": false,
+          "legendFormat": "precisión"
+        },
+        {
+          "refId": "B",
+          "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
+          "expr": "sum(max_over_time(prediction_feedback_total{job=\"$job\",outcome=~\"tp|fp\"}[$__range]) - min_over_time(prediction_feedback_total{job=\"$job\",outcome=~\"tp|fp\"}[$__range]))",
+          "instant": true,
+          "range": false,
+          "legendFormat": "alertas etiquetadas"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "decimals": 1,
+          "min": 0,
+          "max": 1,
+          "color": { "mode": "fixed", "fixedColor": "blue" },
+          "thresholds": { "mode": "absolute", "steps": [{ "color": "blue", "value": null }] }
+        },
+        "overrides": [
+          {
+            "matcher": { "id": "byFrameRefID", "options": "B" },
+            "properties": [
+              { "id": "unit", "value": "none" },
+              { "id": "decimals", "value": 0 },
+              { "id": "color", "value": { "mode": "fixed", "fixedColor": "text" } }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false },
+        "orientation": "vertical",
+        "textMode": "value_and_name",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
       "id": 7,
       "type": "row",
       "title": "Aplicación",
       "collapsed": false,
-      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 24 },
+      "gridPos": { "h": 1, "w": 24, "x": 0, "y": 30 },
       "panels": []
     },
     {
@@ -255,7 +367,7 @@
       "title": "Peticiones por segundo",
       "description": "Peticiones HTTP por segundo, por método y ruta (http_requests_total), con cualquier respuesta. La ruta es la plantilla del endpoint, nunca la URL cruda: una URL desconocida cuenta como unmatched. Unidad: peticiones por segundo. Sin tráfico hay un piso: el scrape de Prometheus a /metrics (uno cada 15 s, unas 0,067/s) y el HEALTHCHECK de Docker a /health (uno cada 30 s). La API crea la serie de cada combinación de método, ruta y código con su primera petición, y rate() no cuenta ese primer valor: lo que llega en el primer scrape de una serie nueva no aparece en la tasa (docs/ERRORS_AND_LEARNINGS.md, ERR-032). Con tráfico continuo es solo el arranque.",
       "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 25 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 31 },
       "targets": [
         {
           "refId": "A",
@@ -286,7 +398,7 @@
       "title": "Latencia p50 y p95",
       "description": "Latencia de extremo a extremo dentro de la API, por ruta: desde que el middleware recibe la petición hasta que tiene la respuesta (http_request_duration_seconds). p50 y p95 sobre ventanas de $__rate_interval. Unidad: segundos. No incluye la red ni el cliente. Los cuantiles se interpolan dentro de los buckets por defecto de prometheus-client (de 5 ms a 10 s), así que son estimaciones con la resolución del bucket. Sin peticiones en la ventana, la serie se corta. Igual que en peticiones por segundo, lo que llega en el primer scrape de una ruta nueva no entra en la ventana (ERR-032).",
       "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 25 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 31 },
       "targets": [
         {
           "refId": "A",
@@ -325,7 +437,7 @@
       "title": "Errores por código de estado",
       "description": "Respuestas 4xx y 5xx acumuladas desde que arrancó la API, por código y ruta (http_requests_total). Cada escalón es un error nuevo. Unidad: respuestas. Es un conteo y no una tasa a propósito: la API crea la serie de un código con su primer error, y rate() no cuenta ese primer valor, así que un error aislado nunca aparecería en una tasa (docs/ERRORS_AND_LEARNINGS.md, ERR-032). Un 422 es el contrato rechazando una petición inválida (campo extra o faltante, tipo o valor fuera de contrato; ADR 0014), no un fallo del servicio; un 5xx sí lo es. Antes del primer error el panel no tiene datos, y eso es lo esperado.",
       "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 33 },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 39 },
       "targets": [
         {
           "refId": "A",
@@ -357,7 +469,7 @@
       "title": "RSS del proceso",
       "description": "Memoria residente del proceso de la API (process_resident_memory_bytes, del ProcessCollector de prometheus-client, que en Linux lee /proc). Unidad: bytes. La línea roja marca 512 MiB, la RAM de la instancia gratuita de Render; el eje llega al menos a 600 MiB para que la línea se vea siempre. En el contenedor se midieron 220 MiB tras 200 predicciones (ADR 0014, nota del turno 6D).",
       "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
-      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 33 },
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 39 },
       "targets": [
         {
           "refId": "A",
@@ -403,7 +515,7 @@
       "title": "Qué corre: model_info",
       "description": "model_info vale 1, y sus etiquetas dicen qué se sirve: la versión del artefacto en el Model Registry, el sha256 de sus bytes (verificado contra el ADR 0010 antes de cargarlo) y el commit desde el que se construyó la imagen (GIT_SHA; unknown si el build no lo recibió). Sin unidad: son etiquetas, no medidas.",
       "datasource": { "type": "prometheus", "uid": "fraud-prometheus" },
-      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 41 },
+      "gridPos": { "h": 4, "w": 24, "x": 0, "y": 47 },
       "targets": [
         {
           "refId": "A",

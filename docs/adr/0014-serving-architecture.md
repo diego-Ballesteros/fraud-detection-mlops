@@ -284,3 +284,50 @@ en el mismo orden, con otros valores de `q` (0,7 a 0,3 en el real, 0,5 a 0,1 en 
 content-type son los que el test espera: la respuesta real es la que la nota del turno 6C
 anticipó. Prometheus aceptó la exposición: target `up`, sin `lastError` y sin advertencias en su
 log (ADR 0018). La decisión no cambia.
+
+**Nota de estado (2026-12-09, turno 8B): `POST /feedback`, la etiqueta diferida.**
+
+- **Qué hace.** Recibe la etiqueta real de una predicción pasada, identificada por el
+  `request_id` que devolvió `/predict`, y responde en qué celda de la matriz de confusión cae, al
+  umbral de la API: `tp`, `fp`, `fn` o `tn`. Cuenta cada una en `prediction_feedback_total{outcome}`,
+  y `/monitor` agrega `feedback_received`, `recall_online` y `precision_online` (en [0, 1], `null`
+  mientras su denominador es 0), leídos de esas mismas muestras. La etiqueta nunca viaja en
+  `/predict`: ahí, `isFraud` e `is_fraud` siguen siendo 422.
+- **Códigos.** 200 con el resultado; 404 si esta instancia no emitió ese `request_id` o ya lo
+  descartó; 409 si la predicción ya recibió su etiqueta (cuenta una sola vez, y la primera
+  etiqueta se queda); 422 si el cuerpo no cumple `FeedbackRequest`; 503 antes del arranque. Un 404,
+  un 409 o un 422 no mueven ningún contador de `prediction_feedback_total`.
+- **El contrato** es estricto (`extra="forbid"`, `is_fraud` solo booleano JSON), salvo
+  `request_id`, que acepta el UUID en texto: estricto, FastAPI lo rechazaba siempre
+  (docs/ERRORS_AND_LEARNINGS.md, ERR-033).
+- **Las cuatro series nacen en 0** al crear la app, así que `rate()` e `increase()` cuentan la
+  primera etiqueta (ERR-032). Verificado en el stack: Prometheus tenía las cuatro en 0 antes de
+  recibir ninguna etiqueta.
+- **La memoria es acotada** (`serving/feedback.py`): las últimas `settings.FEEDBACK_CAPACITY` =
+  100.000 predicciones, por `request_id`, en orden de llegada, y al pasarse se descarta la más
+  antigua. Una predicción etiquetada sigue ocupando su lugar hasta que la descarta la edad, para
+  poder responder 409. No se escribe nada a disco: un reinicio olvida todo, y una predicción
+  anterior al reinicio recibe 404. Un candado protege la memoria, porque FastAPI atiende los
+  endpoints síncronos en un pool de hilos.
+- **Lo que cuesta llena, medido** en el Python de la imagen (3.11.18), en un proceso aparte dentro
+  del contenedor de compose, con 101.000 predicciones guardadas (1.000 descartadas):
+  `tracemalloc`, 10,05 MiB (105 bytes por predicción); el RSS del proceso, **+10,67 MiB** en las
+  tres corridas, medido sin `tracemalloc`, cuya contabilidad propia infla el RSS (con él, +16,46
+  MiB). El proceso de la API de compose tenía un `VmRSS` de 217 MiB antes del simulador (215,8 MiB
+  en reposo en la nota del turno 6D), así que con la memoria llena quedaría cerca de 228 MiB,
+  lejos de los 512 MB de Render. No se llenó la memoria de la API
+  real: serían 100.000 predicciones, unos 33 minutos de simulador a las 50 por segundo que
+  sostuvo en las corridas del turno.
+- **Ventana.** A 50 predicciones por segundo, las 100.000 alcanzan para unos 33 minutos; a las 2
+  por segundo que el simulador permite contra Render, para unas 14 horas. Una etiqueta que llega
+  después recibe 404.
+- **Limitación declarada, no resuelta: `/feedback` no tiene autenticación.** Cualquiera que llegue
+  a la API puede mandar etiquetas. Lo mitiga que solo acepta un `request_id` que esta misma
+  instancia emitió y todavía recuerda, y cada uno una sola vez. Un `request_id` es un UUID4, con
+  122 bits aleatorios, así que no se puede adivinar uno ajeno, pero quien hizo la predicción
+  conoce el suyo y puede mandarle una etiqueta falsa: el recall y la precisión en línea valen lo
+  que valen las etiquetas que llegan. En este proyecto, el único que las manda es el simulador.
+  Autenticar `/feedback` queda fuera del alcance del turno.
+- **Una sola instancia.** La memoria vive en el proceso: con más de un worker o más de una
+  instancia, una etiqueta podría llegar a un proceso que no emitió su `request_id` y recibir 404.
+  Hoy la imagen corre un proceso, en compose y en Render.

@@ -157,9 +157,9 @@ Aprobadas por el humano el 2026-12-08. Cada una se formaliza en su ADR durante l
 | `GET /health` | `{"status": "healthy"}` si el modelo está cargado; 503 si no. También `HEAD`, con el mismo código (turno 7A) | 6 |
 | `GET /info` | Modelo (nombre, algoritmo, versión del registro, sha256), umbral, campos de entrada, features derivadas, versión de la app, **commit** e imagen | 6 |
 | `POST /predict` | La predicción de una transacción | 6 |
-| `GET /monitor` | Resumen JSON al estilo del Lab 10: peticiones, drift, % de drift, % esperado, alertas de fraude, % de alertas | 6 |
+| `GET /monitor` | Resumen JSON al estilo del Lab 10: peticiones, drift, % de drift, % esperado, alertas de fraude, % de alertas. Desde el turno 8B, también las etiquetas recibidas por `/feedback` y el recall y la precisión en línea, en [0, 1] (`null` mientras su denominador es 0) | 6 |
 | `GET /metrics` | Métricas en formato Prometheus | 6 |
-| `POST /feedback` | Recibe la etiqueta real de una predicción pasada (`request_id`, `is_fraud`) | 8 · P1 |
+| `POST /feedback` | Recibe la etiqueta real de una predicción pasada (`request_id`, `is_fraud`) y devuelve en qué celda de la matriz de confusión cae (`tp`, `fp`, `fn` o `tn`). 404 si esta instancia no emitió ese `request_id` o ya lo descartó; 409 si ya recibió su etiqueta; 422 si el cuerpo no cumple el contrato. Sin autenticación (ADR 0014, nota del turno 8B) | 8 · P1 |
 | `GET /docs` | Swagger, generado por FastAPI | 6 |
 
 El Lab 10 expone Prometheus en `/prometheus` y un JSON en `/metrics`. Aquí `/metrics` sigue la
@@ -233,7 +233,9 @@ por petición. El drift de distribución lo mide Evidently sobre lotes
 - En los tests: un desplazamiento sintético conocido (×3 en `amount`, como el `bmi * 3` del
   laboratorio) tiene que subir la tasa de forma monótona; sobre filas de referencia, la tasa
   tiene que coincidir con la esperada.
-- En la simulación: `simulate_traffic.py --shift amount=3.0` desde la mitad del tráfico. La
+- En la simulación: `simulate_traffic.py --shift amount=10 --shift-from 0.5`, desde la mitad
+  del tráfico. El factor es el menor de 3, 5 y 10 que lleva la tasa sobre producción a 5 veces la
+  esperada, medido en el turno 8B (ADR 0016); con ×3 la tasa llegaba a 2,06 veces la esperada. La
   evidencia muestra la tasa plana sobre producción real y el salto con el desplazamiento,
   declarado como sintético.
 
@@ -299,7 +301,7 @@ app más de una vez.
 **El simulador** (`scripts/simulate_traffic.py`):
 - Muestrea filas de producción (`step ≥ 401`) con `settings.RANDOM_STATE`, en orden de step, y
   envía **solo los 5 campos** a `--url` (local o Render), con una tasa configurable.
-- `--shift amount=3.0 --shift-from 0.5` activa el control positivo.
+- `--shift amount=10 --shift-from 0.5` activa el control positivo (el factor, medido, en el ADR 0016).
 - `--feedback` (P1) envía después la etiqueta real a `/feedback`, como etiqueta diferida.
 - Escribe un log local (petición, respuesta y etiqueta) en `reports/simulation/`, gitignoreado,
   que alimenta el reporte en línea de Evidently.
@@ -498,7 +500,7 @@ archivo ya existe hacen fallar el test. **Cada fase que crea un módulo cambia a
 | serving | baseline | existe |
 | serving | metrics | existe |
 | serving | app | existe |
-| serving | feedback | fase 8 |
+| serving | feedback | existe |
 
 Qué hace cada módulo nuevo:
 
@@ -532,7 +534,7 @@ direcciones, con las mismas reglas.
 | `run_monitoring.py` | Mide producción: el desempeño por ventanas de 24 steps al umbral fijo junto a la regla, por tipo de transacción, el precio de los fraudes que el modelo pierde, el criterio de degradación, el drift por PSI y KS, el reporte HTML de Evidently y su contraste con los instrumentos propios | existe |
 | `build_reference_baseline.py` | Lee solo la referencia y escribe `app/model/reference_baseline.json`: el percentil 99,9 por campo monetario y la tasa esperada de la regla de drift | existe |
 | `smoke_test_api.py` | Verifica una API viva (local, contenedor o Render) con casos conocidos; solo librería estándar, para correr en el runner del CD | existe |
-| `simulate_traffic.py` | Envía filas de producción a la API, con control positivo opcional y etiquetas diferidas, y guarda un log local | fase 8 |
+| `simulate_traffic.py` | Envía filas de producción a la API, con control positivo opcional y etiquetas diferidas, y guarda un log local | existe |
 | `run_online_drift_report.py` | Reporte de Evidently de las peticiones simuladas contra la referencia | fase 8 |
 | `batch_predict.py` | Despliegue batch: puntúa producción por lotes con el artefacto y escribe un CSV | fase 8 |
 | `promote_model.py` | Pone el alias `production` a la versión 1 del registro y lo verifica | fase 8 |
