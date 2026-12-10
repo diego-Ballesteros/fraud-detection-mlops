@@ -265,3 +265,22 @@ reportarse: es la misma magnitud, y el control ahora es `/proc`.
 Control, con `MEMORY_LIMIT_MIB=180`, un límite **entre** las dos cifras: el paso falla en los dos
 momentos (`VmRSS` 215,2 y 218,3 MiB) y sale con 1, mientras que `docker stats` (146,5 y 149,6
 MiB) lo habría dejado pasar. Así el control prueba además que la decisión sale del RSS.
+
+**Nota de estado (2026-12-09, turno 8A): el scrape real de `/metrics`.** La nota del turno 6C
+dejó dicho que los `Accept` de Prometheus del test se escribieron desde el código de scrape y que
+el scrape real se vería en la fase 8. Se capturó con `tcpdump` en la interfaz `eth0` del
+contenedor de la API del stack de compose, desde un contenedor descartable que comparte su red,
+sin tocar la API:
+
+| | Lo capturado |
+|---|---|
+| Petición | `GET /metrics`, `User-Agent: Prometheus/3.16.0` |
+| `Accept` | `application/openmetrics-text;version=1.0.0;escaping=allow-utf-8;q=0.7,application/openmetrics-text;version=0.0.1;q=0.6,text/plain;version=1.0.0;escaping=allow-utf-8;q=0.5,text/plain;version=0.0.4;q=0.4,*/*;q=0.3` |
+| Content-type de la respuesta | `application/openmetrics-text; version=1.0.0; charset=utf-8; escaping=allow-utf-8`, con 200 |
+
+Frente al `Accept` de Prometheus 3.x de `tests/test_serving_app.py`: las mismas cinco entradas,
+en el mismo orden, con otros valores de `q` (0,7 a 0,3 en el real, 0,5 a 0,1 en el test).
+`choose_encoder` toma la primera entrada que soporta, en orden, así que el encoder y el
+content-type son los que el test espera: la respuesta real es la que la nota del turno 6C
+anticipó. Prometheus aceptó la exposición: target `up`, sin `lastError` y sin advertencias en su
+log (ADR 0018). La decisión no cambia.

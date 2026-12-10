@@ -1,0 +1,16 @@
+# Loads every dashboard JSON in /etc/grafana/dashboards, which docker-compose.yml mounts from
+# monitoring/grafana/dashboards/ (ADR 0018). The files are the source: the UI cannot save over
+# them nor delete them.
+
+apiVersion: 1
+
+providers:
+  - name: fraud-detection
+    orgId: 1
+    folder: Detección de fraude
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

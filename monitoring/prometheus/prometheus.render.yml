@@ -1,0 +1,26 @@
+# prometheus.yml plus a second job, "fastapi-render", that scrapes the public API on Render.
+#
+# ONLY to capture evidence (monitoring/README.md): docker-compose.yml loads this file when
+# PROMETHEUS_CONFIG=prometheus.render.yml, and the stack goes back to prometheus.yml right after
+# the capture. Render's free instance sleeps after 15 minutes without traffic; a scrape every
+# 30 s keeps it awake artificially, which goes against the expected use of a free service.
+#
+# The "fastapi" job is a copy of the one in prometheus.yml and must stay identical to it.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+scrape_configs:
+  - job_name: fastapi
+    metrics_path: /metrics
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["api:8000"]
+
+  - job_name: fastapi-render
+    scheme: https
+    metrics_path: /metrics
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["fraud-detection-api-tv2r.onrender.com"]

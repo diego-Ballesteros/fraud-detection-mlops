@@ -407,7 +407,7 @@ versionados; el README documenta cómo correrlo como job programado.
 | CI/CD | **GitHub Actions** | — | `ci.yml` (calidad, y build y mediciones de la imagen sin publicarla) + `cd.yml` (imagen publicada y despliegue) |
 | Nube | **Render** (Free) | — | Servicio de imagen con deploy hook |
 | IaC | docker compose · Grafana provisioning · `render.yaml` | — | Infraestructura declarada en archivos |
-| Observabilidad | **Prometheus** · **Grafana** | imágenes oficiales | Recolección y dashboards |
+| Observabilidad | **Prometheus** · **Grafana** | imágenes oficiales, tag fijado en `docker-compose.yml` (ADR 0018) | Recolección y dashboards |
 | Drift | **Evidently** | 0.7.23 (lock) | Reportes HTML |
 | Experimentos | **MLflow** sobre **DagsHub** | 3.17.1 (lock) | Tracking, registro y alias `production` |
 | Calidad | ruff · mypy · pytest · pre-commit | lock | Las mismas del Curso III |
@@ -433,9 +433,10 @@ fraud-detection-mlops/
 │
 ├── monitoring/                    ← la carpeta de monitoreo del enunciado (fase 8)
 │   ├── README.md
-│   ├── prometheus/prometheus.yml
+│   ├── prometheus/prometheus.yml         ← job fastapi: la API de compose
+│   ├── prometheus/prometheus.render.yml  ← + job fastapi-render, solo para la evidencia
 │   ├── grafana/provisioning/      ← datasource y proveedor del dashboard
-│   ├── grafana/dashboards/        ← el dashboard en JSON
+│   ├── grafana/dashboards/fraud-api.json ← el dashboard
 │   └── evidence/                  ← capturas de Prometheus, Grafana y Evidently
 │
 ├── docs/
@@ -628,10 +629,10 @@ positivo.
 
 | Turno | Tareas | P |
 |---|---|---|
-| 8A | `docker-compose.yml` · `prometheus.yml` · Grafana provisionado y dashboard JSON | P0 |
+| 8A | `docker-compose.yml` · `prometheus.yml` y `prometheus.render.yml` · Grafana provisionado y dashboard JSON · `monitoring/README.md` · ADR 0018, sin Evidently | P0 |
 | 8B | `simulate_traffic.py` con `--shift` · `/feedback` + `serving/feedback` + panel de recall en línea | P0 · P1 |
-| 8C | `run_online_drift_report.py` + excepción en pre-commit · `batch_predict.py` · `promote_model.py` · ADR 0018 | P0 · P1 · P0 |
-| 8D (humano) | Correr compose + simulador; **capturas** de Prometheus (las dos consultas del enunciado), de Grafana (tráfico real y control positivo) y del reporte; `monitoring/README.md`; DagsHub público y verificado en incógnito | P0 |
+| 8C | `run_online_drift_report.py` + excepción en pre-commit · `batch_predict.py` · `promote_model.py` · ADR 0018: Evidently | P0 · P1 · P0 |
+| 8D (humano) | Correr compose + simulador; **capturas** de Prometheus (las dos consultas del enunciado), de Grafana (tráfico real y control positivo) y del reporte, con los nombres de `monitoring/README.md`; DagsHub público y verificado en incógnito | P0 |
 
 > ✅ **Hito 8:** `docker compose up` + simulador → dashboard con datos; las capturas en
 > `monitoring/evidence/`; los dos HTML en `reports/deliverables/`; alias `production` visible en

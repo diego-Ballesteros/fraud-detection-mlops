@@ -1,0 +1,87 @@
+# The local monitoring stack (docs/ROADMAP.md, section 5.5; ADR 0018): the API built from this
+# repository's Dockerfile, Prometheus scraping its /metrics, and Grafana provisioned from files.
+#
+#   bash:        GIT_SHA=$(git rev-parse --short HEAD) docker compose up -d --build
+#   PowerShell:  $env:GIT_SHA = git rev-parse --short HEAD; docker compose up -d --build
+#
+# Variables, from the shell or from .env (never versioned; .env.example documents them):
+#   GIT_SHA                 Commit that /info and model_info report. "unknown" if unset, as in
+#                           the Dockerfile: compose cannot run git by itself.
+#   PROMETHEUS_CONFIG       File under monitoring/prometheus/. prometheus.yml by default;
+#                           prometheus.render.yml adds the Render job, only to capture evidence.
+#   GRAFANA_ADMIN_PASSWORD  Password of Grafana's admin user. "admin" if unset or empty: local use.
+#
+# Every port is bound to 127.0.0.1: the stack is local, and Grafana's anonymous access and
+# default password must not reach the network the machine is on.
+
+name: fraud-detection
+
+services:
+  api:
+    # The same Dockerfile as the image Render runs; only the build arguments differ.
+    build:
+      context: .
+      args:
+        GIT_SHA: ${GIT_SHA:-unknown}
+        IMAGE_TAG: compose
+    image: fraud-detection-api:compose
+    ports:
+      - "127.0.0.1:8000:8000"
+    # The image's own HEALTHCHECK (GET /health, every 30 s), with one addition: during the start
+    # period Docker probes every 2 s, so the API turns healthy as soon as the model is loaded
+    # instead of at the first 30 s probe, and Prometheus, which waits for it, starts that much
+    # earlier. Compose refuses start_interval without start_period; 30 s is the Dockerfile's.
+    healthcheck:
+      start_period: 30s
+      start_interval: 2s
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/${PROMETHEUS_CONFIG:-prometheus.yml}
+      - --storage.tsdb.path=/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./monitoring/prometheus:/etc/prometheus:ro
+      - prometheus-data:/prometheus
+    # BusyBox wget is in the image; /-/ready answers 200 once the server can take queries.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    depends_on:
+      api:
+        condition: service_healthy
+
+  grafana:
+    image: grafana/grafana:13.4.0
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      # Anyone who opens Grafana sees the dashboards, as a Viewer: no login, no editing.
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/fraud-api.json
+    # No data volume: the datasource and the dashboard come from these files on every start.
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
+      start_interval: 2s
+    depends_on:
+      prometheus:
+        condition: service_healthy
+
+volumes:
+  prometheus-data:

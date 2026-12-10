@@ -32,6 +32,11 @@ CLAUDE.md
 Taskfile.yml
 .pre-commit-config.yaml
 
+# The local monitoring stack: its configuration and its evidence (screenshots) run beside the
+# API, never inside the image
+monitoring/
+docker-compose.yml
+
 # Caches and build leftovers, at any depth
 **/__pycache__
 **/*.py[cod]

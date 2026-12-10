@@ -1,0 +1,19 @@
+# The Prometheus of docker-compose.yml, provisioned on every Grafana start (ADR 0018).
+#
+# The uid is fixed: every panel of monitoring/grafana/dashboards/ names it, so the dashboard
+# finds its datasource whatever database Grafana starts with. timeInterval is the scrape interval
+# of prometheus.yml, so $__rate_interval spans at least four scrapes.
+
+apiVersion: 1
+
+datasources:
+  - name: Prometheus
+    uid: fraud-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false
+    jsonData:
+      timeInterval: 15s
+      httpMethod: POST

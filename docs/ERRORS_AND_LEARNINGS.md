@@ -942,3 +942,47 @@ correlativo.
 - **Aprendizaje:** un cambio de `.gitattributes` se verifica en la copia de trabajo, no solo en
   el índice; y un script que corre bien en Git Bash no prueba que corra en Linux.
 - **Referencias:** `.gitattributes`, `.github/scripts/container_checks.sh`.
+
+### ERR-032 · Un error aislado no aparecía en el panel de errores de Grafana · 2026-12-09
+
+- **Síntoma:** en el turno 8A, con el stack de compose arriba, el smoke test y 48 predicciones,
+  el panel "Errores por código de estado", que graficaba
+  `sum by (status, path) (rate(http_requests_total{status=~"[45].."}[$__rate_interval]))`,
+  mostraba la serie `422 /predict` plana en 0, aunque Prometheus tenía
+  `http_requests_total{status="422"}` en 2. Lo mismo pasó con `POST /predict` en *Peticiones por
+  segundo* y en la latencia después de la primera ráfaga. Medido:
+  `max_over_time(sum by (status) (rate(http_requests_total{status=~"[45].."}[1m]))[10m:15s])` dio
+  0 para el 422 (2 respuestas) y para un 404 de control (1 respuesta).
+- **Mecanismo:** `http_requests_total` tiene etiquetas (`method`, `path`, `status`), y
+  prometheus-client crea la serie de cada combinación la primera vez que la incrementa: antes del
+  primer 422, esa serie no está en `/metrics`. El primer scrape que la ve ya la encuentra en 1 o
+  en 2. `rate()` e `increase()` usan las diferencias entre las muestras de la ventana y no suponen
+  que una serie nueva empezó en 0, así que el valor con el que nace no entra nunca en la tasa. Si
+  ese código no se repite, su tasa es 0 para siempre. Los contadores sin etiquetas
+  (`prediction_requests_total`, `prediction_drift_total`, `fraud_alerts_total`) no tienen el
+  problema: existen en 0 desde que arranca la app, y por eso los paneles del modelo sí vieron la
+  primera ráfaga. La exposición OpenMetrics trae el momento de creación de cada serie
+  (`http_requests_created`), pero Prometheus 3.16.0, con su configuración por defecto, lo ingiere
+  como una serie más y no como el 0 inicial del contador: medido, hay siete familias `*_created`
+  en su base.
+- **Cómo se detectó:** la verificación del turno mandó cada consulta del dashboard a
+  `/api/ds/query` de Grafana. El chequeo automático salió en verde, porque la consulta devolvía
+  una serie, aunque sus valores eran 0. El defecto se vio al mirar el dashboard renderizado con
+  Edge headless.
+- **Corrección:** el panel de errores grafica el conteo acumulado por código y ruta, en
+  escalones, y no una tasa: un error aislado aparece en el scrape siguiente. Medido con el mismo
+  control, el 404 aparece en 1 y el 422 en 2. *Peticiones por segundo* y la latencia siguen con
+  `rate()`, que es lo que miden, y declaran el límite en su descripción y en
+  `monitoring/README.md`: solo pierden lo que llega en el primer scrape de una serie nueva. La API
+  no se tocó, por regla del turno.
+- **Defensa:** nivel 3: está escrito aquí, en las descripciones de los paneles y en
+  `monitoring/README.md`. Dos caminos lo subirían de nivel y quedan para el Arquitecto: que la API
+  inicialice en 0 las combinaciones conocidas de `http_requests_total`, o la opción
+  `created-timestamp-zero-ingestion` de Prometheus, que figura en el `--help` de 3.16.0. Si esa
+  opción se aplica al formato OpenMetrics de texto que negocia esta API no se verificó.
+- **Aprendizaje:** una tasa no muestra el evento con el que nace una serie con etiquetas; para
+  eventos raros, como los errores, se grafica el conteo. Y una consulta que "devuelve datos" no
+  prueba que el panel muestre lo que tiene que mostrar, porque 0 también es un dato: el panel se
+  mira con un caso cuyo valor esperado se conoce (`docs/METHODOLOGY.md`, sección 6.4).
+- **Referencias:** ADR 0018, `monitoring/grafana/dashboards/fraud-api.json`,
+  `src/fraud_detection/serving/metrics.py`.
