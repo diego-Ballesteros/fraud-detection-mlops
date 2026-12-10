@@ -1,16 +1,39 @@
-# Ruff and mypy run through `uv run`, so they use the exact versions locked in uv.lock,
-# the same ones CI uses. Pinning them here as separate repos would let the two diverge,
-# and an isolated mypy environment would not see pandas or pydantic.
+# Every hook runs through `uv run`, so it uses the exact versions locked in uv.lock, the same
+# ones CI uses. Pinning them here as separate repos would let the two diverge, and an isolated
+# mypy environment would not see pandas or pydantic.
 repos:
-  - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v6.0.0
+  # The file hooks of pre-commit/pre-commit-hooks (rev v6.0.0 until phase 6), as local hooks run
+  # with the project's Python. As a remote repo, pre-commit installs it in its own environment
+  # with one launcher .exe per hook, and Smart App Control on the development machine blocks
+  # those launchers (WinError 4551). `python -m` runs the same modules without any launcher
+  # (docs/ERRORS_AND_LEARNINGS.md, ERR-027). The package is in the dev group. Names, types,
+  # stages and arguments are the ones the remote repo declared.
+  - repo: local
     hooks:
       - id: trailing-whitespace
+        name: trim trailing whitespace
+        entry: uv run python -m pre_commit_hooks.trailing_whitespace_fixer
+        language: system
+        types: [text]
+        stages: [pre-commit, pre-push, manual]
       - id: end-of-file-fixer
+        name: fix end of files
+        entry: uv run python -m pre_commit_hooks.end_of_file_fixer
+        language: system
+        types: [text]
+        stages: [pre-commit, pre-push, manual]
       - id: check-yaml
+        name: check yaml
+        entry: uv run python -m pre_commit_hooks.check_yaml
+        language: system
+        types: [yaml]
       # data/ is gitignored, but a heavy artifact anywhere else would slip through.
       - id: check-added-large-files
+        name: check for added large files
+        entry: uv run python -m pre_commit_hooks.check_added_large_files
+        language: system
         args: ["--maxkb=1024"]
+        stages: [pre-commit, pre-push, manual]
         # One file, not a higher global limit: the monitoring report is the declared
         # deliverable of the 30% component (ADR 0012), and an evaluator who clones the repo
         # cannot regenerate it without the CSV, which is not versioned. About 4 MB, nearly

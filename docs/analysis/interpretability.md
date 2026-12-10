@@ -314,3 +314,8 @@ hipótesis, leída en el código y no medida: `shap.plots.beeswarm` baraja el or
 puntos con el generador global de numpy cuando no recibe `rng` (shap 0.51.0), y
 `global_explain.plot_beeswarm` no se lo pasa, así que cambia qué punto queda encima de cuál. Ninguna
 cifra depende de la figura. No se corrigió: queda diferido.
+
+**Nota de estado (2026-12-08, fase 6):** el artefacto medido está desde la fase 6 en
+`app/model/fraud_detection_pipeline.pkl`, no en la ruta del encabezado, con el mismo sha256
+(ADR 0014). `scripts/run_interpretability.py` lo encuentra por `registry.ARTIFACT_PATH`. Las
+cifras no cambian.

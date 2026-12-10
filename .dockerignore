@@ -1,0 +1,54 @@
+# The image needs pyproject.toml, uv.lock, README.md, src/ and app/; nothing else has to reach
+# the build. Excluded here so it never travels to the daemon: secrets, data, environments and
+# everything that is not code the API runs.
+
+# Version control and CI
+.git
+.gitattributes
+.gitignore
+.github
+
+# Environments and secrets: every .env file except the template
+.venv
+venv
+**/.env
+**/.env.*
+!.env.example
+
+# Data, models in training, experiment stores: never in the image
+data/
+mlruns/
+mlartifacts/
+mlflow.db
+optuna.db
+
+# Not part of the API
+notebooks/
+reports/
+docs/
+tests/
+scripts/
+CLAUDE.md
+Taskfile.yml
+.pre-commit-config.yaml
+
+# Caches and build leftovers, at any depth
+**/__pycache__
+**/*.py[cod]
+.pytest_cache
+.mypy_cache
+.ruff_cache
+.coverage
+.coverage.*
+htmlcov/
+**/*.egg-info
+build/
+dist/
+**/.ipynb_checkpoints
+
+# Editors and OS files
+.vscode
+.idea
+**/*.swp
+**/.DS_Store
+**/Thumbs.db

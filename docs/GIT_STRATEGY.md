@@ -10,8 +10,8 @@
 
 **GitHub Flow con una rama de integración persistente, `develop`.** Cada fase del roadmap
 vive en su propia rama `feature/*`, que sale de `develop` y vuelve a `develop` vía pull
-request. `main` solo recibe a `develop`, también vía pull request, cuando hay una versión
-que publicar.
+request. `main` solo recibe a `develop`, también vía pull request, cuando hay algo que
+desplegar: **cada merge a `main` despliega** (sección 6).
 
 ```
 main     ●─────────────────────────────────────────────────────●  ← tag v1.0.0
@@ -32,7 +32,7 @@ de la fase y deja registrado el punto de integración.
 
 | Rama | Rol | Quién escribe en ella |
 |---|---|---|
-| `main` | Rama de release. **Protegida.** Solo recibe merges desde `develop` vía PR. Cada merge a `main` corresponde a una versión con tag | Nadie hace push directo |
+| `main` | Rama de despliegue. **Protegida.** Solo recibe merges desde `develop` vía PR. Cada merge a `main` despliega; las versiones se marcan con un tag sobre ella | Nadie hace push directo |
 | `develop` | Rama de integración. Recibe las ramas de fase vía PR. Es la base de la que sale cada `feature/*` | Solo merges de PR |
 | `feature/NN-*` | Una rama por fase. Aquí se commitea el trabajo del día a día | El Verificador |
 
@@ -44,7 +44,9 @@ Los commits y los merges los hace únicamente el Verificador; el Ejecutor nunca 
 Configurada en GitHub, no confiada a la memoria:
 
 - Exigir pull request antes de mergear; sin push directo.
-- Exigir el check de CI **Lint, types and tests** en verde.
+- Exigir en verde los dos checks del CI: **Lint, types and tests** y **Container image**. Como
+  cada merge a `main` despliega, el segundo es el que impide que llegue a Render una imagen que
+  no construye o no pasa sus verificaciones.
 
 El workflow de CI se dispara en `pull_request` **sin filtro de rama** a propósito: un check
 requerido solo aparece en la PR si corrió contra el commit de la PR, y un filtro de rama mal
@@ -85,8 +87,8 @@ Formato: `<prefijo>: <descripción>`
 
 ## 5. Pull requests
 
-- **Una PR por fase**, de `feature/NN-*` hacia `develop`. Al cerrar el proyecto, una PR de
-  `develop` hacia `main`.
+- **Una PR por fase**, de `feature/NN-*` hacia `develop`. Una PR de `develop` hacia `main`
+  cada vez que hay algo que desplegar (sección 6).
 - **CI en verde** antes de mergear.
 - La descripción dice qué cambia, por qué, y con qué evidencia: la salida real de los
   comandos de verificación, no una afirmación.
@@ -106,7 +108,13 @@ se deja habilitado únicamente **"Allow merge commits"**.
 
 ---
 
-## 6. Releases
+## 6. Despliegue y releases
+
+**Cada merge a `main` despliega.** El push a `main` dispara el CD (`.github/workflows/cd.yml`):
+construye la imagen, la verifica, la publica en Docker Hub como `sha-<7>` y `latest`, y hace
+que Render sirva ese commit. Un tag `v*` también lo dispara y publica además la imagen con el
+tag de la versión. Solo `main` y los tags `v*` publican y despliegan: un `workflow_dispatch`
+sobre otra rama construye y verifica la imagen, sin publicarla. El detalle está en el ADR 0017.
 
 - Las versiones siguen **SemVer**: `vMAJOR.MINOR.PATCH`.
 - El tag es **anotado** y se crea sobre `main`, justo después de mergear la PR de
