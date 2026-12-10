@@ -153,8 +153,8 @@ Aprobadas por el humano el 2026-12-08. Cada una se formaliza en su ADR durante l
 
 | Método y ruta | Qué devuelve | Fase |
 |---|---|---|
-| `GET /` | Estado y links a `/docs`, `/health` e `/info` | 6 |
-| `GET /health` | `{"status": "healthy"}` si el modelo está cargado; 503 si no | 6 |
+| `GET /` | Estado y links a `/docs`, `/health` e `/info`. También `HEAD`: Render sondea con `HEAD /` al arrancar el servicio (turno 7A) | 6 |
+| `GET /health` | `{"status": "healthy"}` si el modelo está cargado; 503 si no. También `HEAD`, con el mismo código (turno 7A) | 6 |
 | `GET /info` | Modelo (nombre, algoritmo, versión del registro, sha256), umbral, campos de entrada, features derivadas, versión de la app, **commit** e imagen | 6 |
 | `POST /predict` | La predicción de una transacción | 6 |
 | `GET /monitor` | Resumen JSON al estilo del Lab 10: peticiones, drift, % de drift, % esperado, alertas de fraude, % de alertas | 6 |
@@ -312,14 +312,15 @@ segundo job, `container` (*Container image*), en paralelo con el de calidad: con
 en cada PR y en cada push a `main` y `develop`, sin publicarla, y repite sobre Linux las
 mediciones del contenedor (ADR 0014, nota del turno 6D), con el resultado de cada una en el
 resumen del job. Así un Dockerfile roto no llega a `main`. La lógica vive en
-`.github/scripts/container_checks.sh`, un paso del workflow por verificación.
+`.github/scripts/container_checks.sh`, un paso del workflow por verificación; el job `image`
+del CD corre el mismo script, parametrizado.
 
-**El CD nuevo** (`cd.yml`):
+**El CD** (`cd.yml`, turno 7A; ADR 0017):
 
-| Disparador | `push` a `main`, tags `v*` y `workflow_dispatch` |
+| Disparador | `push` a `main`, tags `v*` y `workflow_dispatch`. **Solo `main` y los tags `v*` publican y despliegan**: sobre otra ref, el job `image` construye y verifica, no publica y lo dice en su resumen, y `deploy` se salta. Permisos `contents: read`. Grupo de concurrencia `cd` con `queue: max`: las corridas esperan en orden y ninguna se cancela |
 |---|---|
-| **Job `image`** | Build de la imagen con `GIT_SHA` e `IMAGE_TAG` como build args (la versión de la app no es un build arg: sale del paquete) → la arranca → `scripts/smoke_test_api.py` contra el contenedor → login en Docker Hub → push de `latest`, `sha-<7>` y, si es un tag, `vX.Y.Z` |
-| **Job `deploy`** (necesita `image`) | Llama al deploy hook de Render con `imgURL` = `docker.io/<usuario>/fraud-detection-api:sha-<7>` (URL-encoded) → espera hasta que `/info` reporte ese `git_sha` (tolera el cold start, con límite de tiempo) → `smoke_test_api.py` contra la URL pública |
+| **Job `image`** | `GIT_SHA` = los 7 primeros caracteres del commit e `IMAGE_TAG` = `sha-<7>`, como build args (la versión de la app no es un build arg: sale del paquete) → build y **todas las verificaciones del job `container`** con `container_checks.sh`: inspección, arranque, memoria, smoke con `--expect-git-sha`, control negativo, `PORT` y `HEALTHCHECK` → solo si pasan, y en `main` o un tag `v*`: login en Docker Hub → push de **esa misma imagen** como `sha-<7>`, `latest` y, si es un tag, `vX.Y.Z` → resumen con la imagen, los tags publicados y las verificaciones |
+| **Job `deploy`** (necesita `image`; solo en `main` o un tag `v*`) | Llama al deploy hook de Render con `imgURL` = `docker.io/<usuario>/fraud-detection-api:sha-<7>` (URL-encoded; la URL del hook no se imprime) → espera hasta que `/info` reporte ese `git_sha`, con un límite de 600 s desde la llamada → `smoke_test_api.py --expect-git-sha` contra la URL pública → resumen con la URL, el commit, el tiempo hasta servirlo y el smoke. Los pasos viven en `.github/scripts/render_deploy.sh` |
 
 | Configuración en GitHub | Tipo | Contenido |
 |---|---|---|
@@ -344,11 +345,15 @@ PAYMENT ordinario → `false`; un campo extra → 422; `/metrics` contiene
   dentro del contenedor.
 - `libgomp1` en la etapa final: el `lib_lightgbm.so` de la rueda lo pide y la rueda no lo trae.
   Verificado en el build del turno 6D (ADR 0014).
+- `OMP_NUM_THREADS=1` en la etapa final: los pools nativos (dos OpenBLAS y dos `libgomp`) se
+  dimensionan por las CPU del host, 48 hilos para un servicio de 0,1 de CPU; con 1 son 3. Fijado
+  por la regla declarada antes de medir: a `--cpus=0.1`, p95 de 231,3 ms contra 256,9 ms sin
+  límite, con la misma p50 (ADR 0014, nota del turno 7A, con la dispersión).
 - Usuario no root, `HEALTHCHECK` contra `/health`, `.dockerignore` que excluye `data/`,
   `.venv/`, `notebooks/`, `reports/`, `mlruns/` y `.env`.
 - `CMD` con `uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000}`, porque Render inyecta
-  el puerto en `PORT`. Verificado en local con `PORT=10000` en el turno 6D; en Render,
-  **verificar en el primer deploy.**
+  el puerto en `PORT`. Verificado en local con `PORT=10000` en el turno 6D, y en Render con la
+  imagen `bootstrap`: smoke 8 de 8 con `git_sha` `03b08f6`.
 
 **Render**, verificado en su documentación el 2026-12-08:
 - Un servicio puede correr una imagen ya construida de Docker Hub (*image-backed service*).
@@ -356,6 +361,11 @@ PAYMENT ordinario → `false`; un campo extra → 422; `/metrics` contiene
   y `imgURL` fija el tag exacto.
 - La instancia gratuita tiene 512 MB de RAM y 0,1 de CPU, se duerme tras 15 minutos sin tráfico,
   tarda cerca de un minuto en despertar, y su disco es **efímero**.
+
+**Render**, medido en sus logs con la imagen `bootstrap` (2026-12-09): unos 29 s desde
+*"Starting service"* hasta *"Started server process"* a 0,1 de CPU, y 0,6 s más hasta
+*"Application startup complete"*. Al arrancar, Render sondea el servicio con `HEAD /`, que hasta
+el turno 7A respondía 405; desde el 7A, `/` y `/health` aceptan `HEAD`.
 
 **IaC:**
 - `docker-compose.yml` + `monitoring/` (Prometheus y Grafana provisionados) — P0.
@@ -447,7 +457,8 @@ fraud-detection-mlops/
 ├── tests/
 └── .github/
     ├── workflows/ci.yml  cd.yml
-    └── scripts/container_checks.sh   ← fase 6: las mediciones del job `container`
+    ├── scripts/container_checks.sh   ← fase 6: las mediciones del job `container` y del job `image` del CD
+    └── scripts/render_deploy.sh      ← fase 7: los pasos del job `deploy` del CD
 ```
 
 ### Módulos de `src/fraud_detection/`
@@ -581,8 +592,9 @@ develop ─●──●──●──●──●──●──●──●─
 
 > ✅ **Hito 6:** CI en verde en sus dos jobs, *Lint, types and tests* y *Container image*;
 > `docker run` en local y `smoke_test_api.py` pasa contra el
-> contenedor; la imagen pesa menos de ~700 MB; la tabla de la sección 7 marca `existe` los
-> módulos y scripts de la fase 6.
+> contenedor; tamaño de la imagen medido y reportado (715,4 MB sin comprimir, 213,6 MB
+> comprimida); RSS bajo 512 MiB (220 MiB tras 200 predicciones, ADR 0014); la tabla de la
+> sección 7 marca `existe` los módulos y scripts de la fase 6.
 
 ### FASE 7 — CI/CD y Render · `feature/07-cicd-deploy`
 
@@ -591,22 +603,19 @@ develop ─●──●──●──●──●──●──●──●─
 **Antes del prompt (humano):**
 1. Cuenta de Docker Hub, repositorio público `fraud-detection-api` y Personal Access Token
    Read & Write.
-2. **Primera imagen publicada por el CD**, no con un push manual: `cd.yml` se lanza con
-   `workflow_dispatch`, y su job `image` construye la imagen, la prueba con el smoke test y la
-   sube a Docker Hub, así que la primera imagen publicada ya es una imagen probada. Render
-   necesita una imagen existente para crear el servicio (paso 3). **Restricción verificada** en
-   la documentación de GitHub (2026-12-09): *"To trigger the `workflow_dispatch` event, your
-   workflow must be in the default branch"*. `cd.yml` tiene que estar en `main` antes de este
-   paso, y lo escribe el turno 7A, que viene después de esta lista. **Orden pendiente de
-   decisión.**
+2. **Primera imagen subida a mano** desde la máquina local, que ya tiene Docker: construida
+   desde `develop` y publicada como `bootstrap` y `latest`. Render necesita una imagen existente
+   para crear el servicio (paso 3). No la sube el CD porque `workflow_dispatch` exige que el
+   workflow esté en `main`, y `cd.yml` llega ahí recién con el primer merge de la fase 7.
 3. En Render: *New → Web Service → Existing image* →
    `docker.io/<usuario>/fraud-detection-api:latest`, instancia Free, health check `/health`.
-   Copiar el deploy hook.
+   Copiar el deploy hook. Todo lo que no es el tag tiene que coincidir con el `imgURL` que manda
+   el CD, `docker.io/<usuario>/fraud-detection-api:sha-<7>`; si no, Render rechaza el deploy.
 4. En GitHub, las variables y secrets de la [sección 5.6](#56-cicd-y-despliegue).
 
 | Turno | Tareas | P |
 |---|---|---|
-| 7A | `cd.yml` (jobs `image` y `deploy`), con `GIT_SHA` e `IMAGE_TAG` como build args (`/info` ya los reporta desde el 6B) · ADR 0017 | P0 |
+| 7A | `cd.yml` (jobs `image` y `deploy`), con `GIT_SHA` e `IMAGE_TAG` como build args (`/info` ya los reporta desde el 6B) · `HEAD` en `/` y `/health` · pendientes del hito 6: OpenMP a 0,1 de CPU, `*.sh` en LF · ADR 0017 | P0 |
 | 7B | `render.yaml`. El build de la imagen en los PRs se adelantó al 6D | P1 |
 
 > ✅ **Hito 7:** PR `develop → main` → CD en verde → `https://<servicio>.onrender.com/info`
@@ -687,7 +696,7 @@ README a–e y el tag. Lo que se corte se declara en el README.
 | **Cold start de Render** (~1 min) justo cuando el docente prueba | Alta | Aviso en el README ("abrir `/health` primero"); el smoke del CD ya tolera la espera |
 | **El pickle no carga en la imagen** (versiones, pyarrow, `libgomp1`) | Media | Versiones del lock, pyarrow en la base, `libgomp1` en la imagen (turno 6D), y el smoke test del contenedor en cada PR (job `container`) y **antes** de publicar la imagen |
 | `ROOT_DIR` mal resuelto dentro del contenedor | Media | Instalación editable bajo `/app`, verificada con un build real (5.6) |
-| **La imagen excede la RAM** de la instancia Free (512 MB) | Baja | Medido: ~221 MB sin la API; con la API, en el contenedor, las cifras del ADR 0014 (nota del turno 6D). La imagen no carga mlflow ni shap (test de imports), y el job `container` falla desde 512 MiB |
+| **La imagen excede la RAM** de la instancia Free (512 MB) | Baja | Medido: ~221 MB sin la API; con la API, en el contenedor, las cifras del ADR 0014 (nota del turno 6D). La imagen no carga mlflow ni shap (test de imports), y el job `container` falla si el RSS del proceso (VmRSS del PID 1), en reposo o tras 200 predicciones, llega a 512 MiB |
 | El disco efímero de Render pierde logs | Cierta | El log para Evidently sale de la simulación local |
 | DagsHub privado o sin soporte de alias | Media | Verificar en incógnito; `promote_model.py` para y reporta en vez de improvisar |
 | Un módulo nuevo rompe `test_docs_consistency` | Alta si se olvida | Los módulos ya están registrados como `fase N`; cada turno los pasa a `existe` |

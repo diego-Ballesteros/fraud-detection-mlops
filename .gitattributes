@@ -1,6 +1,10 @@
 # Text files are stored with LF in the index, whatever the platform's line endings.
 * text=auto
 
+# Shell scripts are LF in the working tree too, on every platform: bash reads a CR as part of
+# the command, and a checkout with CRLF breaks the CI's scripts when run on this machine.
+*.sh text eol=lf
+
 # CSV data is never normalized: a silent CRLF conversion changes the bytes on disk and
 # breaks any reproducibility checksum computed on another machine.
 *.csv binary

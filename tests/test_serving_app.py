@@ -113,6 +113,20 @@ def test_health_and_info(client: TestClient) -> None:
     assert (root["status"], root["docs"], root["health"]) == ("healthy", "/docs", "/health")
 
 
+def test_head_on_the_root_answers_200_like_get(client: TestClient) -> None:
+    """Render probes a service it starts with ``HEAD /``; a 405 there reads as a failed probe."""
+    head = client.head("/")
+    assert head.status_code == 200
+    assert head.headers["content-type"] == client.get("/").headers["content-type"]
+
+
+def test_head_on_health_answers_the_status_of_get(client: TestClient, baseline_path: Path) -> None:
+    """``HEAD /health`` is 200 once the model is loaded and 503 before, as ``GET`` is."""
+    assert client.head("/health").status_code == 200
+    not_started = TestClient(create_app(baseline_path=baseline_path))
+    assert not_started.head("/health").status_code == 503
+
+
 def test_info_and_model_info_read_the_build_from_the_environment(
     baseline_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

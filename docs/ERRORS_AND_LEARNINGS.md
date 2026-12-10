@@ -893,3 +893,52 @@ correlativo.
   antepuesta al PATH, `docker` responde. Una terminal nueva no lo necesita. **Aprendizaje
   agregado:** un `command not found` justo después de instalar algo se lee primero contra el
   PATH del proceso, no contra la instalación.
+
+### ERR-030 · `HEAD /` respondía 405, y Render sondea con `HEAD /` · 2026-12-09
+
+- **Síntoma:** en los logs de Render, al arrancar el servicio con la imagen `bootstrap`, Render
+  manda `HEAD /` y la API responde 405 *Method Not Allowed*. El servicio igual quedó sirviendo
+  (smoke 8 de 8), así que el 405 no tumbó el deploy, pero cada arranque registraba un sondeo
+  fallido.
+- **Mecanismo:** la ruta se declaraba con `@app.get("/")`. FastAPI 0.146 crea un `APIRoute` con
+  exactamente los métodos que recibe; medido, `@app.get("/x")` da `['GET']`. Starlette, la base
+  de FastAPI, sí agrega `HEAD` a toda ruta con `GET` (`starlette.routing.Route`, medido: `['GET',
+  'HEAD']`), y eso hace esperar que FastAPI también lo haga. No lo hace: `APIRoute` asigna sus
+  métodos sin agregar `HEAD`. Un `HEAD` llega a la ruta, no encuentra su método y recibe 405.
+  `/health` tenía el mismo defecto.
+- **Cómo se detectó:** el humano, en los logs del primer deploy en Render. Ningún test pedía
+  `HEAD`, y Docker usa `GET` en el `HEALTHCHECK`, así que nada local lo hacía visible.
+- **Corrección:** `/` y `/health` se declaran con `@app.api_route(..., methods=["GET", "HEAD"])`.
+  uvicorn descarta el cuerpo de una respuesta a `HEAD`.
+- **Defensa:** nivel 2. `test_head_on_the_root_answers_200_like_get` y
+  `test_head_on_health_answers_the_status_of_get` (`tests/test_serving_app.py`). Su control: los
+  dos se escribieron antes de la corrección y fallaron con 405 (medido).
+- **Aprendizaje:** la plataforma sondea con lo que ella decide, no con lo que el `HEALTHCHECK`
+  de la imagen usa. Cuando un despliegue real muestra una petición que ningún test hace, esa
+  petición pasa a ser un test.
+- **Referencias:** ADR 0017, `src/fraud_detection/serving/app.py`, `tests/test_serving_app.py`.
+
+### ERR-031 · Los scripts de shell quedaban con CRLF en la copia de trabajo de Windows · 2026-12-09
+
+- **Síntoma:** al agregar `*.sh text eol=lf` a `.gitattributes`, `git ls-files --eol` mostró
+  `.github/scripts/container_checks.sh` como `i/lf w/crlf`: LF en el índice y CRLF en disco, 394
+  retornos de carro, uno por línea.
+- **Mecanismo:** la configuración de sistema de Git en esta máquina tiene `core.autocrlf=true`
+  (`C:/Program Files/Git/etc/gitconfig`), que convierte LF en CRLF al hacer checkout de todo
+  archivo de texto. El CI no lo sufre: el runner es Linux y su checkout deja LF. En Windows pasa
+  inadvertido porque el bash de Git for Windows tolera el CR: el mismo script de prueba, con
+  `set -euo pipefail` y CRLF, sale con 0 en Git Bash y con 2 en el bash de Linux de la imagen
+  (*"set: pipefail: invalid option name"*), medidos los dos. Así que el script corre en esta
+  máquina y falla en cuanto lo lee un bash de Linux desde esta copia: un contenedor con la carpeta
+  montada o WSL. Además, agregar el atributo **no reescribe** la copia existente: `git checkout`
+  la saltó, porque su stat coincidía con el índice.
+- **Cómo se detectó:** la verificación que pedía el prompt del turno 7A sobre el índice, leída
+  también sobre la copia de trabajo (`w/`).
+- **Corrección:** `*.sh text eol=lf` en `.gitattributes`, que manda sobre `core.autocrlf` para
+  esos archivos, y la copia de trabajo de `container_checks.sh` borrada y restaurada desde el
+  índice: queda `i/lf w/lf attr/text eol=lf`, con 0 retornos de carro.
+- **Defensa:** nivel 1 para todo checkout nuevo: el atributo decide el final de línea y no la
+  configuración de cada máquina. Una copia vieja se arregla restaurándola desde el índice.
+- **Aprendizaje:** un cambio de `.gitattributes` se verifica en la copia de trabajo, no solo en
+  el índice; y un script que corre bien en Git Bash no prueba que corra en Linux.
+- **Referencias:** `.gitattributes`, `.github/scripts/container_checks.sh`.
