@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
-# The container checks of the CI's `container` job (.github/workflows/ci.yml).
+# The container checks of the CI's `container` job (.github/workflows/ci.yml), and of the CD's
+# `image` job (.github/workflows/cd.yml), which runs them before it publishes anything.
 #
 # They repeat on Linux, on every PR and push, the measurements turn 6D took on the development
 # machine (ADR 0014): the image builds, carries no ML library, runs as a non-root user, resolves
 # libgomp, answers the smoke test on the default port and on PORT, stays under Render's memory
-# and reaches healthy. The image is built and run, never pushed: publishing is the CD's job.
+# and reaches healthy. This script builds and runs the image and never pushes it: the CD pushes
+# the image it checked, after every check passed (ADR 0017).
 #
 # One subcommand per workflow step, so each check is its own red or green step. The steps share
 # their measurements through files in STATE_DIR, and `report` turns them into the job summary.
@@ -14,7 +16,7 @@
 #   build           build the image; its size, uncompressed and compressed
 #   inspect         ROOT_DIR, the artifact, the absent ML libraries, the user, lightgbm, libgomp
 #   start           start the API on 8000; seconds from `docker run` to the first 200 of /health
-#   memory          memory at rest and after 200 predictions; fails at MEMORY_LIMIT_MIB
+#   memory          the process RSS at rest and after 200 predictions; fails at MEMORY_LIMIT_MIB
 #   smoke           scripts/smoke_test_api.py with this commit's sha
 #   smoke-negative  the same with a wrong sha: it must exit 1, and because of the sha
 #   port            a second container on PORT=10000, as Render injects it, and its smoke test
@@ -25,12 +27,18 @@
 # It runs locally too, with bash, docker, curl, gzip and a Python 3 for the smoke script: that is
 # how it was validated. Outside Actions, STATE_DIR and the summary fall back to a temporary
 # folder and to stdout. IMAGE, PYTHON and MEMORY_LIMIT_MIB can be overridden, which is how its
-# negative controls run (an image without libgomp1, a limit below the measured memory).
+# negative controls run (an image without libgomp1, a limit below the measured RSS).
+#
+# IMAGE_TAG and GIT_SHA, the build args /info reports, can be overridden too. The CI leaves them
+# unset: the tag is `ci` and the commit is `git rev-parse --short HEAD`. The CD sets GIT_SHA to
+# the first seven characters of the commit, IMAGE_TAG to sha-<those seven> and IMAGE to the
+# Docker Hub name it publishes, so the smoke test expects the commit the CD will deploy.
 
 set -euo pipefail
 
 IMAGE="${IMAGE:-fraud-detection-api:ci}"
-IMAGE_TAG="ci"
+IMAGE_TAG="${IMAGE_TAG:-ci}"
+GIT_SHA="${GIT_SHA:-}"
 PYTHON="${PYTHON:-python3}"
 MAIN_CONTAINER="fraud-detection-api-ci"
 PORT_CONTAINER="fraud-detection-api-ci-port"
@@ -40,7 +48,8 @@ PREDICTIONS=200
 HEALTH_TIMEOUT_SECONDS=120
 HEALTHY_TIMEOUT_SECONDS=150
 WRONG_SHA="0000000"
-# Render's free instance has 512 MB of RAM (docs/ROADMAP.md, section 5.6).
+# Render's free instance has 512 MB of RAM (docs/ROADMAP.md, section 5.6). The guard is the RSS
+# of the API's process, not `docker stats`, which leaves out the mapped libraries (ADR 0014).
 MEMORY_LIMIT_MIB="${MEMORY_LIMIT_MIB:-512}"
 
 STATE_DIR="${RUNNER_TEMP:-${TMPDIR:-/tmp}}/container-checks"
@@ -107,6 +116,30 @@ container_memory() {
     printf '%s' "$line" | cut -d'|' -f2 | cut -d/ -f1 | tr -d ' '
 }
 
+# process_rss <container>: the VmRSS of the container's PID 1, read from /proc inside it, in MiB.
+# PID 1 is uvicorn: the image's CMD `exec`s it. VmRSS counts the anonymous memory and the mapped
+# files, the shared libraries included. Fails when the line is missing, so an unread figure can
+# never pass the check.
+process_rss() {
+    local status
+    status=$(docker exec "$1" cat /proc/1/status) || return 1
+    grep -E '^(Name|VmRSS):' <<< "$status" | tr -s ' \t' ' ' | paste -sd ' ' >&2
+    awk '$1 == "VmRSS:" { found = 1; printf "%.1f", $2 / 1024 } END { exit !found }' <<< "$status"
+}
+
+# check_rss <moment> <rss MiB, or empty> <docker stats sample>: the memory guard at one moment.
+check_rss() {
+    local check="process RSS $1 under ${MEMORY_LIMIT_MIB} MiB" stats
+    if stats=$(to_mib "$3"); then stats="$stats MiB"; else stats="'$3'"; fi
+    if [ -z "$2" ]; then
+        record "$check" fail "could not read VmRSS of PID 1; docker stats $stats"
+    elif awk -v m="$2" -v l="$MEMORY_LIMIT_MIB" 'BEGIN { exit !(m < l) }'; then
+        record "$check" pass "VmRSS $2 MiB; docker stats $stats, for context"
+    else
+        record "$check" fail "VmRSS $2 MiB; docker stats $stats, for context"
+    fi
+}
+
 git_sha() { load git_sha; }
 
 # --- the checks ----------------------------------------------------------------------------
@@ -115,7 +148,7 @@ cmd_build() {
     local sha start end uncompressed compressed
     # The first step starts a new run: no row or exit code of an earlier one survives.
     rm -f "${STATE_DIR:?}"/*
-    sha=$(git rev-parse --short HEAD)
+    sha="${GIT_SHA:-$(git rev-parse --short HEAD)}"
     save git_sha "$sha"
     echo "building $IMAGE from commit $sha"
     start=$(now_ms)
@@ -214,11 +247,11 @@ cmd_start() {
 }
 
 cmd_memory() {
-    local rest load_mem rest_mib load_mib ok=0 other=0 i body code rss
+    local rest load_mem rest_mib load_mib rest_rss load_rss ok=0 other=0 i body code
     # At rest: the model is loaded, no prediction has been made yet.
     sleep 5
     rest=$(container_memory "$MAIN_CONTAINER")
-    save memory_rest "$rest"
+    rest_rss=$(process_rss "$MAIN_CONTAINER") || rest_rss=""
 
     for i in $(seq 1 "$PREDICTIONS"); do
         if [ $(( i % 2 )) -eq 0 ]; then body=$FRAUD_BODY; else body=$LEGIT_BODY; fi
@@ -233,23 +266,17 @@ cmd_memory() {
 
     sleep 2
     load_mem=$(container_memory "$MAIN_CONTAINER")
-    save memory_load "$load_mem"
-    rss=$(curl -s --max-time 10 "http://127.0.0.1:$MAIN_PORT/metrics" \
-        | awk '$1 == "process_resident_memory_bytes" { printf "%.1f MiB", $2 / 1048576 }')
-    save memory_rss "${rss:-not exposed}"
+    load_rss=$(process_rss "$MAIN_CONTAINER") || load_rss=""
 
-    if rest_mib=$(to_mib "$rest") && load_mib=$(to_mib "$load_mem"); then
-        save memory_rest "$rest_mib MiB"
-        save memory_load "$load_mib MiB"
-        echo "memory: $rest_mib MiB at rest, $load_mib MiB after $PREDICTIONS predictions; process RSS ${rss:-?}"
-        if awk -v m="$load_mib" -v l="$MEMORY_LIMIT_MIB" 'BEGIN { exit !(m < l) }'; then
-            record "memory under ${MEMORY_LIMIT_MIB} MiB" pass "$load_mib MiB after $PREDICTIONS predictions"
-        else
-            record "memory under ${MEMORY_LIMIT_MIB} MiB" fail "$load_mib MiB after $PREDICTIONS predictions"
-        fi
-    else
-        record "memory under ${MEMORY_LIMIT_MIB} MiB" fail "could not parse '$rest' or '$load_mem'"
-    fi
+    # The guard: the process RSS, at both moments. docker stats only goes along, as context.
+    if [ -n "$rest_rss" ]; then save rss_rest "$rest_rss MiB"; else save rss_rest "not read"; fi
+    if [ -n "$load_rss" ]; then save rss_load "$load_rss MiB"; else save rss_load "not read"; fi
+    if rest_mib=$(to_mib "$rest"); then save memory_rest "$rest_mib MiB"; else save memory_rest "$rest"; fi
+    if load_mib=$(to_mib "$load_mem"); then save memory_load "$load_mib MiB"; else save memory_load "$load_mem"; fi
+    echo "process RSS: ${rest_rss:-?} MiB at rest, ${load_rss:-?} MiB after $PREDICTIONS predictions;" \
+        "docker stats: $(load memory_rest) and $(load memory_load)"
+    check_rss "at rest" "$rest_rss" "$rest"
+    check_rss "after $PREDICTIONS predictions" "$load_rss" "$load_mem"
     return "$FAILED"
 }
 
@@ -336,9 +363,10 @@ cmd_report() {
         echo "| Size, compressed (\`docker save \\| gzip\`, about what a registry stores) | $(load size_compressed) |"
         echo "| Build time | $(load build_seconds) s |"
         echo "| From \`docker run\` to the first 200 of \`/health\` | $(load health_seconds) s |"
-        echo "| Memory at rest (\`docker stats\`) | $(load memory_rest) |"
-        echo "| Memory after $PREDICTIONS predictions (\`docker stats\`; Render has 512 MB) | $(load memory_load) |"
-        echo "| Process RSS after $PREDICTIONS predictions (\`/metrics\`) | $(load memory_rss) |"
+        echo "| Process RSS at rest (VmRSS of PID 1; the memory guard) | $(load rss_rest) |"
+        echo "| Process RSS after $PREDICTIONS predictions (VmRSS of PID 1; the memory guard; Render has 512 MB) | $(load rss_load) |"
+        echo "| Memory at rest (\`docker stats\`, context: leaves out the mapped libraries) | $(load memory_rest) |"
+        echo "| Memory after $PREDICTIONS predictions (\`docker stats\`, context) | $(load memory_load) |"
         echo
         echo "| Step | Check | Result | Detail |"
         echo "|---|---|---|---|"

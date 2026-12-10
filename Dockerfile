@@ -42,6 +42,13 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 
+# One thread per native pool. numpy's and scipy's OpenBLAS and the two libgomp (LightGBM's and
+# scikit-learn's) each size themselves to the host's CPUs: the process had 48 threads on a
+# 16-CPU host, for a service Render gives 0.1 CPU. With 1 it has 3. Fixed by the rule declared
+# before measuring: at --cpus=0.1, its p95 latency was not above the unlimited one (ADR 0014,
+# turn 7A note).
+ENV OMP_NUM_THREADS=1
+
 RUN useradd --system --user-group --uid 10001 --no-create-home --shell /usr/sbin/nologin app
 
 # Same path as in the builder: the environment's scripts and the editable install point to

@@ -188,3 +188,80 @@ contexto, con `IMAGE_TAG=ci`, y cada verificación hace fallar el job. La memori
 umbral ahí sería ruido o un rojo inmediato. Se descartaron un umbral en los dos y ninguno. La
 lógica vive en `.github/scripts/container_checks.sh`, un paso del workflow por verificación.
 **Sus cifras en Linux, pendientes del log** de la primera corrida del CI.
+
+**Nota de estado (2026-12-09, turno 7A): OpenMP a la CPU de Render, y el hito 6.**
+
+*La regla, declarada por el Arquitecto antes de medir:* si con `--cpus=0.1`, `OMP_NUM_THREADS=1`
+da una latencia p95 menor o igual que sin limitar los hilos, se fija en el `Dockerfile`; si no,
+no se fija. *La agregación, declarada por el Ejecutor antes de medir:* tres corridas por
+variante, intercaladas (sin límite, 1, sin límite, 1…), cada una con un contenedor nuevo; la
+regla se aplica al p95 de las 600 predicciones de cada variante juntas, con percentil por rango
+más cercano.
+
+*El método.* La imagen del árbol de trabajo del turno, la misma en las dos variantes: la segunda
+solo agrega `-e OMP_NUM_THREADS=1` al `docker run --cpus=0.1 -p 8000:8000`. El arranque es el
+tiempo del `docker run -d` al primer 200 de `/health`, consultado cada 0,2 s. La latencia es el
+`time_total` de `curl` de 200 `POST /predict` seguidos, alternando la TRANSFER y el PAYMENT de
+`container_checks.sh`, todos con 200. Los hilos son los de `/proc/1/status` y los PIDs de
+`docker stats`, en reposo y tras las 200 predicciones. Docker Desktop 4.102.0 sobre WSL 2, con
+16 CPU visibles en el contenedor.
+
+| Medición, a `--cpus=0.1` | Sin `OMP_NUM_THREADS` | `OMP_NUM_THREADS=1` |
+|---|---|---|
+| Del `docker run` al primer 200 de `/health`, por corrida | 39,7 · 39,2 · 37,5 s (38,8 ± 1,2) | 38,0 · 33,6 · 36,9 s (36,2 ± 2,3) |
+| p50 por corrida | 59,4 · 59,6 · 60,2 ms | 60,0 · 59,5 · 59,8 ms |
+| p95 por corrida | 255,0 · 258,7 · 255,4 ms (256,4 ± 2,0) | 258,7 · 154,6 · 223,0 ms (212,1 ± 52,9) |
+| **p50 y p95 de las 600 predicciones** | **59,6 y 256,9 ms** | **59,8 y 231,3 ms** |
+| Predicciones sobre 250 ms, por corrida | 15 · 16 · 12 | 16 · 2 · 10 |
+| Máximo por corrida | 755 · 658 · 834 ms | 1.042 · 260 · 856 ms |
+| Procesos en el contenedor | 1, uvicorn como PID 1 | 1 |
+| Hilos del proceso, en reposo y tras 200 predicciones | 48 y 48–49 | 3 y 3–4 |
+| Pools nativos (`threadpoolctl`, en el contenedor) | Cuatro de 16 hilos: el OpenBLAS de numpy, el de scipy, el `libgomp` del sistema (LightGBM) y el propio de scikit-learn | Los mismos cuatro, de 1 hilo |
+
+**Decisión: se fija.** 231,3 ms ≤ 256,9 ms, así que la regla se cumple y el `Dockerfile` declara
+`ENV OMP_NUM_THREADS=1` en la etapa final.
+
+*Cómo se lee, y por qué la evidencia de latencia es débil.* La p50 es la misma en las dos
+variantes: una predicción cuesta la misma CPU. Las latencias se agrupan cada unos 100 ms (la
+moda entre 50 y 75 ms, y grupos en 150–175, 250–275 y 350–375 ms), que es el periodo de la cuota
+de CPU: con 0,1 de CPU el contenedor recibe 10 ms cada 100 ms, y una petición que agota la cuota
+espera al periodo siguiente. Que esos grupos sean la cuota **se infiere** de su espaciado, no se
+midió el *throttling* del cgroup. La diferencia está solo en la cola, y no se sostiene corrida a
+corrida: en el primer par, la variante de 1 hilo dio un p95 mayor (258,7 contra 255,0 ms) y las
+mismas predicciones sobre 250 ms (16 contra 15). La diferencia de p95 agrupado, 25,6 ms, es menor
+que la dispersión entre corridas de la variante de 1 hilo (± 52,9 ms). La regla se aplicó tal
+como se declaró; lo que **sí es determinista** es el número de hilos, de 48 a 3.
+
+*Por qué LightGBM no cambia de hilos al predecir.* El modelo guarda `n_jobs=-1`. Al predecir,
+LightGBM 4.7.0 lo convierte en un número explícito de hilos con `joblib.cpu_count()`, que lee la
+cuota del cgroup: con `--cpus=0.1` da 1, aunque `os.cpu_count()` da 16 (medido en el contenedor,
+en las seis corridas). Así que en local LightGBM ya predecía con un hilo en las dos variantes. Los
+48 hilos son los pools que se crean al cargar las bibliotecas y el modelo; que se repartan como
+15 por cada OpenBLAS, unos 15 del `libgomp` de LightGBM al deserializar el modelo y los del
+servidor **se infiere** de los tamaños de pool, no se contó hilo por hilo. Con un `num_threads`
+explícito, LightGBM no obedece `OMP_NUM_THREADS`: si en Render `joblib.cpu_count()` viera más de
+una CPU, LightGBM usaría esa cantidad igual. **No se midió en Render**; la API no expone ese dato.
+
+*El hito 6.* Deja de pedir "menos de ~700 MB" y pasa a pedir tamaño medido y reportado (715,4 MB
+sin comprimir, 213,6 MB comprimida) y RSS bajo 512 MiB (220 MiB tras 200 predicciones, en la
+nota del turno 6D): decisión del Arquitecto en el prompt del turno 7A. El párrafo *"El tamaño
+frente al hito 6"* de la nota anterior queda resuelto así.
+
+*La guardia de memoria pasa a medir el RSS del proceso* (decisión del Arquitecto, 2026-12-09,
+antes del commit del turno 7A). Hasta aquí, el paso `memory` de `container_checks.sh` fallaba
+según `docker stats`, que según la nota del turno 6D deja fuera las páginas de las bibliotecas
+mapeadas, mientras el hito pide RSS bajo 512 MiB: la guardia no medía lo que el hito nombra.
+Ahora el paso lee el `VmRSS` del PID 1 del contenedor (uvicorn: `/proc/1/status` dice
+`Name: uvicorn`) con `docker exec … cat /proc/1/status`, en reposo y tras las 200 predicciones,
+y falla si cualquiera de los dos llega a 512 MiB. Si no puede leer la cifra, también falla.
+`docker stats` se sigue reportando al lado, como contexto. La cifra del RSS en `/metrics` dejó de
+reportarse: es la misma magnitud, y el control ahora es `/proc`.
+
+| Medición, `container_checks.sh` con los valores del CI | Reposo | Tras 200 predicciones |
+|---|---|---|
+| `VmRSS` del PID 1, la guardia | 215,8 MiB | 219,1 MiB |
+| `docker stats`, contexto | 136,8 MiB | 139,3 MiB |
+
+Control, con `MEMORY_LIMIT_MIB=180`, un límite **entre** las dos cifras: el paso falla en los dos
+momentos (`VmRSS` 215,2 y 218,3 MiB) y sale con 1, mientras que `docker stats` (146,5 y 149,6
+MiB) lo habría dejado pasar. Así el control prueba además que la decisión sale del RSS.

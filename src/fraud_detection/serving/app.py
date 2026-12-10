@@ -3,8 +3,9 @@
 D7 (ADR 0014): the API's logic lives in the package, under mypy and tests; ``app/main.py`` only
 mounts it. Endpoints, as ``docs/ROADMAP.md`` section 5.2 lists them (``/feedback`` is phase 8):
 
-- ``GET /``: status and links.
-- ``GET /health``: ``{"status": "healthy"}``, or 503 while the model is not loaded.
+- ``GET /``: status and links. ``HEAD`` too, the probe Render sends when it starts the service.
+- ``GET /health``: ``{"status": "healthy"}``, or 503 while the model is not loaded. ``HEAD`` too,
+  with the same status code.
 - ``GET /info``: the artifact's identity, the threshold, the input fields, the derived features,
   the package version, and the commit and image from ``GIT_SHA`` and ``IMAGE_TAG``.
 - ``POST /predict``: one transaction, validated by ``serving.contract``.
@@ -217,7 +218,9 @@ def create_app(
                 seconds=time.perf_counter() - started,
             )
 
-    @app.get("/")
+    # HEAD too: Render probes a service it starts with `HEAD /`, and FastAPI, unlike Starlette,
+    # does not add HEAD to a GET route. The server drops the body of a HEAD answer.
+    @app.api_route("/", methods=["GET", "HEAD"])
     def root() -> dict[str, str]:
         """Status and where to go next."""
         return {
@@ -228,7 +231,7 @@ def create_app(
             "info": "/info",
         }
 
-    @app.get("/health")
+    @app.api_route("/health", methods=["GET", "HEAD"])
     def health(response: Response) -> dict[str, str]:
         """``healthy`` once the model and the baseline are loaded; 503 before."""
         if not runtime.loaded:

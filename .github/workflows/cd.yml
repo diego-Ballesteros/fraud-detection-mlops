@@ -1,0 +1,197 @@
+name: CD
+
+# Every push to main deploys (docs/GIT_STRATEGY.md): the image is built, checked and published to
+# Docker Hub, and Render is told to run exactly that tag (ADR 0017). A v* tag also publishes the
+# image under its version. workflow_dispatch reruns it by hand; GitHub only offers it once this
+# file is on the default branch. Only main and v* tags publish and deploy: on any other ref the
+# image is built and checked, nothing is pushed and the deploy job is skipped.
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# One CD at a time, in the order they arrive: two deploys never overlap, and none is cancelled.
+# Without `queue: max` GitHub keeps a single pending run, and a new one cancels it.
+concurrency:
+  group: cd
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  # The image is built and put through every check of the CI's `container` job, with the
+  # commit's own sha; only if all of them pass is that same image pushed. What Docker Hub
+  # receives, and Render runs, is the image that was checked.
+  image:
+    name: Build, check and publish the image
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      git_sha: ${{ steps.names.outputs.git_sha }}
+      image: ${{ steps.names.outputs.image }}
+      publish: ${{ steps.names.outputs.publish }}
+    env:
+      CHECKS: .github/scripts/container_checks.sh
+      DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Name the image after the commit
+        id: names
+        run: |
+          if [ -z "$DOCKERHUB_USERNAME" ]; then
+            echo "::error title=DOCKERHUB_USERNAME::the repository variable is not set"
+            exit 1
+          fi
+          # The commit the image is built from. ^{commit} is github.sha itself when it names a
+          # commit; were it an annotated tag's object, it resolves the tag to its commit.
+          commit=$(git rev-parse --verify "${GITHUB_SHA}^{commit}")
+          if [ "$commit" != "$(git rev-parse HEAD)" ]; then
+            echo "::error::github.sha $GITHUB_SHA is not the checked-out commit $(git rev-parse HEAD)"
+            exit 1
+          fi
+          git_sha=${commit:0:7}
+          repository="docker.io/$DOCKERHUB_USERNAME/fraud-detection-api"
+          image="$repository:sha-$git_sha"
+          # Only main and v* tags publish and deploy. A workflow_dispatch on any other ref builds
+          # and checks the image and stops there: it never moves `latest` nor reaches Render.
+          case "$GITHUB_REF" in
+            refs/heads/main | refs/tags/v*) publish=true ;;
+            *) publish=false ;;
+          esac
+          {
+            echo "GIT_SHA=$git_sha"
+            echo "IMAGE_TAG=sha-$git_sha"
+            echo "IMAGE=$image"
+            echo "REPOSITORY=$repository"
+          } >> "$GITHUB_ENV"
+          {
+            echo "git_sha=$git_sha"
+            echo "image=$image"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+          echo "ref $GITHUB_REF, commit $commit -> image $image, publish $publish"
+
+      - name: Build the image
+        id: build
+        run: bash "$CHECKS" build
+
+      - name: Inspect the image (ROOT_DIR, artifact, no ML libraries, non-root, libgomp)
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash "$CHECKS" inspect
+
+      - name: Start the API and time the first 200 of /health
+        id: start
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash "$CHECKS" start
+
+      - name: Memory at rest and after 200 predictions
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: bash "$CHECKS" memory
+
+      - name: Smoke test against the container, expecting this commit
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: bash "$CHECKS" smoke
+
+      - name: Negative control, a wrong commit must fail the smoke test
+        if: ${{ !cancelled() && steps.start.outcome == 'success' }}
+        run: bash "$CHECKS" smoke-negative
+
+      - name: Port from PORT, as Render injects it
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash "$CHECKS" port
+
+      - name: HEALTHCHECK reaches healthy
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: bash "$CHECKS" health
+
+      - name: Container logs and job summary
+        if: always()
+        run: bash "$CHECKS" report
+
+      - name: Stop and remove the containers
+        if: always()
+        run: bash "$CHECKS" cleanup
+
+      # From here on, only when every check above passed; and the push, only from main or a v* tag.
+      - name: Not published, the ref is neither main nor a v* tag
+        if: steps.names.outputs.publish != 'true'
+        run: |
+          {
+            echo "## Checked, not published"
+            echo
+            echo "Ref \`$GITHUB_REF\`: the image was built and every check above ran on it, but"
+            echo "only \`refs/heads/main\` and \`v*\` tags publish to Docker Hub and deploy to"
+            echo "Render (ADR 0017). Nothing was pushed, and the deploy job is skipped."
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "::notice title=Not published::ref $GITHUB_REF is neither main nor a v* tag"
+
+      - name: Log in to Docker Hub
+        if: steps.names.outputs.publish == 'true'
+        uses: docker/login-action@v4
+        with:
+          username: ${{ vars.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Push sha-<7> and latest, and the version on a v* tag
+        if: steps.names.outputs.publish == 'true'
+        run: |
+          tags=("sha-$GIT_SHA" latest)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tags+=("$GITHUB_REF_NAME")
+          fi
+          {
+            echo "## Published to Docker Hub"
+            echo
+            echo "| Image | Digest |"
+            echo "|---|---|"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for tag in "${tags[@]}"; do
+            docker tag "$IMAGE" "$REPOSITORY:$tag"
+            output=$(docker push "$REPOSITORY:$tag")
+            echo "$output"
+            digest=$(grep -o 'sha256:[0-9a-f]\{64\}' <<< "$output" | tail -n 1 || true)
+            echo "| \`$REPOSITORY:$tag\` | \`${digest:-not reported}\` |" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  # Render does not redeploy when an image is published: the deploy hook does, pinned to the tag
+  # of this commit. Then the job waits until the public URL serves that commit and smoke-tests it.
+  deploy:
+    name: Deploy to Render
+    needs: image
+    # Skipped unless the image job published, that is, on main or a v* tag.
+    if: needs.image.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      DEPLOY: .github/scripts/render_deploy.sh
+      GIT_SHA: ${{ needs.image.outputs.git_sha }}
+      IMAGE: ${{ needs.image.outputs.image }}
+      RENDER_SERVICE_URL: ${{ vars.RENDER_SERVICE_URL }}
+      # Pull plus start at 0.1 CPU, with margin (ADR 0017).
+      DEPLOY_TIMEOUT_SECONDS: 600
+    steps:
+      # The smoke test compares /info's sha256 with the artifact of this checkout.
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Call Render's deploy hook with this commit's tag
+        env:
+          RENDER_DEPLOY_HOOK_URL: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: bash "$DEPLOY" trigger
+
+      - name: Wait until /info reports this commit
+        id: wait
+        run: bash "$DEPLOY" wait
+
+      - name: Smoke test against Render
+        if: ${{ !cancelled() && steps.wait.outcome == 'success' }}
+        run: bash "$DEPLOY" smoke
+
+      - name: Job summary
+        if: always()
+        run: bash "$DEPLOY" report
