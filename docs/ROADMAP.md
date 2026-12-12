@@ -298,6 +298,19 @@ app más de una vez.
   enunciado), del dashboard de Grafana (tráfico real y control positivo) y del reporte en línea,
   más un `monitoring/README.md` que dice cómo reproducir cada captura.
 
+**Lo que quedó, al cierre (fase 9, 2026-12-12).** Ocho capturas en `monitoring/evidence/`, de las
+dos simulaciones del turno 8D (A, tráfico real; B, `amount` ×10 desde la mitad) contra la API de
+compose: `prometheus_requests.png` y `prometheus_drift.png` (las dos consultas del enunciado, 6.000 y
+48, con `job="fastapi"`); cuatro de Grafana, `grafana_traffic.png` y `grafana_application.png`
+(A) y `grafana_positive_control.png` y `grafana_positive_control_quality.png` (B); y **las dos de
+Evidently**, agregadas en el turno 9B: `evidently_online_drift.png` (A) y
+`evidently_positive_control.png` (la mitad desplazada de B), la tabla de resumen de los dos HTML en
+línea. Los HTML completos son la evidencia de Evidently que pide el enunciado (ambigüedad E):
+`reports/deliverables/online_drift_report.html` (A) y `online_drift_report_shift.html` (la mitad
+desplazada de B), junto al `monitoring_report.html` del Curso III. El job `fastapi-render` no se
+capturó (`prometheus_render.png` era opcional). La lectura de cada captura está en
+`docs/analysis/online_monitoring.md`, y el `README.md` las embebe en su sección d.6.
+
 **El simulador** (`scripts/simulate_traffic.py`):
 - Muestrea filas de producción (`step ≥ 401`) con `settings.RANDOM_STATE`, en orden de step, y
   envía **solo los 5 campos** a `--url` (local o Render), con una tasa configurable.
@@ -373,6 +386,8 @@ el turno 7A respondía 405; desde el 7A, `/` y `/health` aceptan `HEAD`.
 - `docker-compose.yml` + `monitoring/` (Prometheus y Grafana provisionados) — P0.
 - `render.yaml` (Blueprint de Render) que declara el servicio de imagen, el plan, el health check
   y la región — P1. **Verificar su sintaxis contra la especificación de Blueprints.**
+  **No se hizo: recortado por la regla de corte** (sección 9); el servicio se creó a mano en el
+  panel de Render.
 - Kubernetes (visto en clase) queda fuera de alcance: el enunciado no lo pide.
 
 ### 5.7 Batch
@@ -382,6 +397,12 @@ por lotes con el mismo artefacto y escribe un CSV con el score y la decisión po
 más un resumen. Si el archivo trae `isFraud`, reporta recall y precisión al umbral fijo al lado
 de la regla, reutilizando `monitoring/performance.py`. Corre en local porque los datos no están
 versionados; el README documenta cómo correrlo como job programado.
+
+**Como quedó (turno 8C):** el batch **exige** `isFraud`. Lee con el loader del proyecto, que valida
+el esquema declarado, y ese esquema incluye la etiqueta: un archivo sin `isFraud` no está soportado,
+así que el "si el archivo trae" de arriba no se implementó (ADR 0018, nota del turno 8C). Sobre
+producción reproduce EVAL-011 en conteos enteros (`reports/deliverables/batch_summary.json`). El
+job programado está documentado en `monitoring/README.md`, sin implementar.
 
 ### 5.8 MLflow
 
@@ -408,7 +429,7 @@ versionados; el README documenta cómo correrlo como job programado.
 | Registro de imágenes | **Docker Hub** | — | `fraud-detection-api`, tags `latest`, `sha-*` y `v*` |
 | CI/CD | **GitHub Actions** | — | `ci.yml` (calidad, y build y mediciones de la imagen sin publicarla) + `cd.yml` (imagen publicada y despliegue) |
 | Nube | **Render** (Free) | — | Servicio de imagen con deploy hook |
-| IaC | docker compose · Grafana provisioning · `render.yaml` | — | Infraestructura declarada en archivos |
+| IaC | docker compose · Grafana provisioning · ~~`render.yaml`~~ (recortado, sección 9) | — | Infraestructura declarada en archivos |
 | Observabilidad | **Prometheus** · **Grafana** | imágenes oficiales, tag fijado en `docker-compose.yml` (ADR 0018) | Recolección y dashboards |
 | Drift | **Evidently** | 0.7.23 (lock) | Reportes HTML |
 | Experimentos | **MLflow** sobre **DagsHub** | 3.17.1 (lock) | Tracking, registro y alias `production` |
@@ -424,7 +445,7 @@ fraud-detection-mlops/
 ├── pyproject.toml  uv.lock  Taskfile.yml
 ├── Dockerfile  .dockerignore      ← fase 6
 ├── docker-compose.yml             ← fase 8: api + prometheus + grafana
-├── render.yaml                    ← fase 7 (P1): Blueprint de Render
+├── render.yaml                    ← fase 7 (P1): Blueprint de Render. Recortado: no existe
 ├── .gitignore  .env.example  .pre-commit-config.yaml
 │
 ├── app/                           ← requisito del enunciado
@@ -445,7 +466,7 @@ fraud-detection-mlops/
 │   ├── ENUNCIADO_CURSO_IV.md      ← reemplaza al PDF
 │   ├── ROADMAP.md                 ← este documento
 │   ├── ROADMAP_CURSO_III.md       ← el plan del Curso III
-│   ├── README_CURSO_III.md        ← fase 9: el README del Curso III
+│   ├── README_CURSO_III.md        ← fase 9: el README del Curso III, movido con git mv
 │   ├── METHODOLOGY.md  GIT_STRATEGY.md  DATA_DICTIONARY.md  DEPENDENCIES.md
 │   ├── MODEL_CARD.md              ← fase 9: sección de despliegue
 │   ├── EVALUATION.md  ERRORS_AND_LEARNINGS.md
@@ -565,7 +586,7 @@ develop ─●──●──●──●──●──●──●──●─
   desplegable: el primero al cerrar la fase 7, y el último al cerrar la fase 9. Así el CD queda
   ejercitado varias veces antes del tag, no una sola.
 - **Tag `v2.0.0` al final**, con release notes, y la versión de `pyproject.toml` en `2.0.0`
-  (hoy dice `0.1.0`).
+  (desde la fase 9; antes decía `0.1.0`).
 - Después del tag, **ningún commit** hasta pasada la fecha de entrega.
 
 ---
@@ -598,6 +619,11 @@ develop ─●──●──●──●──●──●──●──●─
 > contenedor; tamaño de la imagen medido y reportado (715,4 MB sin comprimir, 213,6 MB
 > comprimida); RSS bajo 512 MiB (220 MiB tras 200 predicciones, ADR 0014); la tabla de la
 > sección 7 marca `existe` los módulos y scripts de la fase 6.
+>
+> **Cumplido** (PR #18, merge `03b08f6`). En Linux, el job `image` del CD del commit `f28328f`
+> repite las mediciones: 715,4 MB sin comprimir, 213,6 MB comprimida y un RSS de 217,6 MiB en
+> reposo y 220,6 MiB tras 200 predicciones, con sus 20 verificaciones en verde (`README.md`,
+> sección d.5).
 
 ### FASE 7 — CI/CD y Render · `feature/07-cicd-deploy`
 
@@ -623,6 +649,12 @@ develop ─●──●──●──●──●──●──●──●─
 
 > ✅ **Hito 7:** PR `develop → main` → CD en verde → `https://<servicio>.onrender.com/info`
 > reporta el commit del merge y `/docs` abre Swagger.
+>
+> **Cumplido** con el 7A (PR #19 a `develop` y #20 a `main`, merge `858d660`, que Render reportaba
+> como `git_sha` en la verificación del turno 8A, ADR 0018). En el último merge a `main` antes del
+> cierre (PR #22, `f28328f`), el CD publicó `sha-f28328f` y `latest` con el mismo digest, y del deploy
+> hook a que `/info` reportara el commit pasaron 43,3 s, con el smoke test en verde contra la URL
+> pública. **El 7B, `render.yaml`, no se hizo: recortado por la regla de corte** (abajo).
 
 ### FASE 8 — Monitoreo · `feature/08-monitoring`
 
@@ -639,6 +671,12 @@ positivo.
 > ✅ **Hito 8:** `docker compose up` + simulador → dashboard con datos; las capturas en
 > `monitoring/evidence/`; los dos HTML en `reports/deliverables/`; alias `production` visible en
 > DagsHub sin credenciales.
+>
+> **Cumplido** (PR #21, merge `6c133aa`), con una salvedad. El dashboard con datos, las ocho
+> capturas (las dos de Evidently, del turno 9B), los dos HTML en línea y el alias `production`,
+> puesto y releído por el alias, están (sección 5.5; ADR 0018, nota del turno 8C). **Que DagsHub abra sin credenciales no está
+> registrado en ningún documento**: lo verifica el humano en una ventana de incógnito (sección 12).
+> Se hicieron también los P1 de la fase: `/feedback` con el recall en línea y `batch_predict.py`.
 
 ### FASE 9 — Cierre · `feature/09-closing`
 
@@ -664,6 +702,13 @@ la lista: se hizo en el 6D. **Nunca se
 sacrifica:** la API en Render, el CD con deploy hook, Prometheus y Grafana con capturas, el
 README a–e y el tag. Lo que se corte se declara en el README.
 
+**Lo que se recortó, al cierre (2026-12-12).** Del orden de sacrificio: (1) todo lo P2 —la UI de
+Evidently con snapshots, el PSI en ventana móvil, Alertmanager y Kubernetes— y (3) `render.yaml`:
+el servicio de Render se creó a mano en su panel y no está declarado como código. (2) `/feedback` y
+(4) `batch_predict.py` no se recortaron: están hechos. Fuera de la lista, quedó sin capturar el job
+`fastapi-render` (`prometheus_render.png`, opcional). El `README.md` lo declara en sus secciones d.3
+y e.
+
 ---
 
 ## 10. Trazabilidad contra el enunciado
@@ -675,7 +720,7 @@ README a–e y el tag. Lo que se corte se declara en el README.
 | c · Flujo E2E, arquitectura y mejor modelo | README v2 §c; ADR 0010 (modelo) | 9 |
 | d.1 · Control de versiones | Git/GitHub, [sección 8](#8-estrategia-de-git) | 6–9 |
 | d.2 · `.pkl` en `/app` | `app/model/fraud_detection_pipeline.pkl` (D4) | 6 |
-| d.3 · IaC y despliegue | `Dockerfile`, `docker-compose.yml`, Grafana provisioning, `render.yaml` | 6 · 7 · 8 |
+| d.3 · IaC y despliegue | `Dockerfile`, `docker-compose.yml`, Grafana provisioning; `render.yaml` recortado y declarado en el README | 6 · 7 · 8 |
 | d.4 · Librerías, frameworks y nube | [Sección 6](#6-stack-técnico) → README v2 §d | 9 |
 | d.5 · CI/CD | `ci.yml` + `cd.yml`, deploy hook | 7 |
 | d.6 · Métricas del modelo y de la aplicación | [Sección 5.4](#54-catálogo-de-métricas-de-prometheus), Grafana, Evidently | 6 · 8 |
@@ -719,7 +764,8 @@ STRUCTURE TO CREATE → RULES → FILE SPECS → AFTER CREATING ALL FILES, y emp
 · Chat: nuevo/mismo".
 
 **Pendientes del humano:**
-- [ ] Cuenta de Docker Hub, repositorio público y token (antes de la fase 7)
+- [x] Cuenta de Docker Hub, repositorio público y token (antes de la fase 7): el CD del commit
+  `f28328f` publicó `sha-f28328f` y `latest` en `diegoballesteros/fraud-detection-api`
 - [ ] Revisar DagsHub en incógnito; hacerlo público si pide login
 - [ ] Confirmar la versión de entrega con el docente (ambigüedad A)
 

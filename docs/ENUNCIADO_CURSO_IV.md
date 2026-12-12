@@ -387,38 +387,47 @@ PDF del proyecto no lo nombre.
 
 Se marca al cierre, contra el repositorio **en su último commit**.
 
+**[nota] Marcada el 2026-12-12 (fase 9)**, contra el árbol de trabajo de `feature/09-closing`
+antes de su commit. Una casilla se marca solo si lo que afirma existe en el repositorio o tiene
+evidencia registrada; lo que depende de GitHub, de DagsHub o del envío queda sin marcar, con lo
+que falta. La trazabilidad, ítem por ítem, está al final del `README.md`.
+
 **Repositorio y versión**
-- [ ] Repositorio público en GitHub, con la estructura definida
-- [ ] Tag y release de la versión acordada (ambigüedad A)
+- [ ] Repositorio público en GitHub, con la estructura definida — la estructura está (ROADMAP,
+  sección 7, verificada por `tests/test_docs_consistency.py`); que sea público lo verifica el humano
+- [ ] Tag y release de la versión acordada (ambigüedad A) — `v2.0.0`, después del merge a `main`
 - [ ] Ningún commit después del 12 de diciembre de 2026
-- [ ] `.gitignore` con las excepciones de los archivos del proyecto; `.gitkeep` en las carpetas provisionales
-- [ ] Cada PR documentado e integrado con merge commit
+- [x] `.gitignore` con las excepciones de los archivos del proyecto; `.gitkeep` en las carpetas provisionales
+- [ ] Cada PR documentado e integrado con merge commit — los merge commits están en `git log`
+  (PR #18 a #22); las descripciones de los PR se verifican en GitHub
 
 **README.md**
-- [ ] a. Problema de ML + diagrama de flujo
-- [ ] b. Diccionario de features para `/predict`
-- [ ] c. Flujo E2E, arquitectura y mejor modelo con su justificación
-- [ ] d.1 Control de versiones
-- [ ] d.2 El `.pkl` del mejor modelo en `/app`, y los pasos de despliegue desde ahí
-- [ ] d.3 Infraestructura como código y herramientas de despliegue
-- [ ] d.4 Librerías, frameworks y servicios de nube
-- [ ] d.5 Solución de CI/CD
-- [ ] d.6 Métricas del modelo y de la aplicación, con Prometheus, Grafana y Evidently
-- [ ] e. Conclusiones
+- [x] a. Problema de ML + diagrama de flujo
+- [x] b. Diccionario de features para `/predict`
+- [x] c. Flujo E2E, arquitectura y mejor modelo con su justificación
+- [x] d.1 Control de versiones
+- [x] d.2 El `.pkl` del mejor modelo en `/app`, y los pasos de despliegue desde ahí
+- [x] d.3 Infraestructura como código y herramientas de despliegue (`render.yaml`, recortado, declarado)
+- [x] d.4 Librerías, frameworks y servicios de nube
+- [x] d.5 Solución de CI/CD
+- [x] d.6 Métricas del modelo y de la aplicación, con Prometheus, Grafana y Evidently
+- [x] e. Conclusiones
 
 **Monitoreo**
-- [ ] Carpeta de monitoreo en el repositorio
-- [ ] Prometheus con `prediction_requests_total` y `prediction_drift_total` (captura)
-- [ ] Dashboard de Grafana con datos (captura)
-- [ ] Reporte de drift de Evidently en HTML
+- [x] Carpeta de monitoreo en el repositorio
+- [x] Prometheus con `prediction_requests_total` y `prediction_drift_total` (captura)
+- [x] Dashboard de Grafana con datos (captura)
+- [x] Reporte de drift de Evidently en HTML
 
 **MLflow**
-- [ ] Link público a los experimentos con sus artefactos
-- [ ] Un modelo registrado y marcado como productivo
+- [ ] Link público a los experimentos con sus artefactos — el link está en el README; que abra sin
+  credenciales lo verifica el humano en una ventana de incógnito
+- [x] Un modelo registrado y marcado como productivo (alias `production`, ADR 0018, nota del turno 8C)
 
 **Despliegue**
-- [ ] API pública en Render con `/predict`, `/health` e `/info`, respondiendo
-- [ ] Despliegue batch reproducible
+- [x] API pública en Render con `/predict`, `/health` e `/info`, respondiendo (smoke test del CD
+  contra Render en el commit `f28328f`; el merge de la fase 9 lo repite)
+- [x] Despliegue batch reproducible (necesita los datos, que no se versionan)
 
 **Envío**
 - [ ] Link del repositorio en la tarea del classroom

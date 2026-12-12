@@ -121,7 +121,14 @@ sobre otra rama construye y verifica la imagen, sin publicarla. El detalle está
   `develop`.
 - La versión de `pyproject.toml` coincide con el tag.
 - Cada tag lleva un **GitHub Release** con sus release notes.
-- `v1.0.0` es la entrega final del proyecto (fase 5 del roadmap).
+- `v1.0.0` fue la entrega final del Curso III (fase 5 de `docs/ROADMAP_CURSO_III.md`).
+- **`v2.0.0` es la entrega del Curso IV** (fase 9 de `docs/ROADMAP.md`). Es una versión mayor
+  nueva porque el repositorio continúa el del Curso III, y la nota de versión del enunciado pide una
+  mayor nueva cuando se reutiliza un proyecto (`docs/ENUNCIADO_CURSO_IV.md`, sección 9 y ambigüedad
+  A). `pyproject.toml` dice `2.0.0` desde la fase 9, y `/info` lo reporta como `app_version`. El tag
+  se pone sobre el merge de `develop` a `main` de la fase 9, y dispara un CD más sobre ese mismo
+  commit: publica la imagen también como `v2.0.0` (ADR 0017). Después del tag, ningún commit hasta
+  pasada la fecha de entrega.
 
 ---
 

@@ -107,6 +107,24 @@ No son dependencias directas: van en `[tool.uv] constraint-dependencies`.
 
 ## Última verificación en los pisos
 
+2026-12-12, al cierre de la fase 9. **La primera corrida de la suite completa en los pisos desde
+que existe `serving/`.** La resolución (paso 1, la base y los tres grupos) fija 182 paquetes,
+entre ellos fastapi 0.146.0, starlette 1.10.0, uvicorn 0.54.0, pydantic 2.9.0,
+pydantic-settings 2.2.0, prometheus-client 0.26.0, httpx 0.28.0, scikit-learn 1.4.2, lightgbm
+4.1.0, pandas 2.2.2, pyarrow 16.0.0, numpy 2.4.6, mlflow 3.10.0, evidently 0.7.16, shap 0.51.0,
+optuna 5.0.0, matplotlib 3.8.4 y pytest 9.0.0. Instalado ese conjunto (paso 2), la suite da
+**451 pasan, 1 falla y 1 se salta** (el test que lee `/proc`, como en todo Windows).
+
+- **La falla, abierta:** `tests/test_serving_artifact.py::test_the_app_imports_and_loads_without_the_ml_group`.
+  lightgbm 4.1.0, el piso, importa matplotlib al cargarse, y en los pisos matplotlib está
+  instalado porque lo trae el grupo `ml`; con lightgbm 4.7.0, el del lock, no lo importa. No
+  afecta a la imagen, que no tiene matplotlib. Subir el piso de lightgbm o acotar el test es una
+  decisión pendiente (ERR-037).
+- **Una falla de la primera corrida, ya corregida:** 4 tests de `tests/test_readme_dictionary.py`,
+  el test nuevo de la fase 9, comparaban la grafía del mínimo del esquema JSON, que pydantic 2.9.0
+  escribe `0.0` y 2.14.1 escribe `0` (ERR-036). Se corrigió el test en el mismo turno, y la
+  segunda corrida es la de arriba.
+
 2026-12-08, al separar los grupos y agregar el grupo `api`, httpx y pre-commit-hooks. **Fue
 parcial: la suite no se corrió en los pisos**, porque todavía no hay código que use las
 dependencias nuevas. Los pisos nuevos se ejercieron con la prueba del grupo `api`, sobre la base,

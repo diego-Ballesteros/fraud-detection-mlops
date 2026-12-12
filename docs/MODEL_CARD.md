@@ -6,7 +6,8 @@
 > (`docs/METHODOLOGY.md`, sección 6.7). Las mediciones de registro viven en
 > `docs/EVALUATION.md` y en `docs/analysis/`; este documento las cita y las interpreta.
 >
-> Escrito el 2026-10-21, al cierre de la fase 5.
+> Escrito el 2026-10-21, al cierre de la fase 5. La sección 10, el despliegue, se agregó el
+> 2026-12-12, al cierre de la fase 9 (Curso IV); el modelo no cambió.
 
 ---
 
@@ -39,7 +40,7 @@ Cargarlo exige `uv sync --locked`, que instala Python 3.11 y las versiones exact
 —scikit-learn 1.9.1, LightGBM 4.7.0, numpy 2.4.6, pandas 2.3.3— con el paquete en modo editable.
 Con esas versiones lo carga un clon limpio del repositorio, sin advertencias, y reproduce a seis
 decimales las probabilidades de los cuatro casos de `docs/analysis/interpretability.md` (verificado
-el 2026-10-21; README, sección 7). Con otras versiones **no se probó**, y en macOS x86_64 el lock
+el 2026-10-21; `docs/README_CURSO_III.md`, sección 7). Con otras versiones **no se probó**, y en macOS x86_64 el lock
 resuelve numpy 2.3.5, donde tampoco se probó.
 
 ---
@@ -425,3 +426,98 @@ sobre todo el periodo de referencia, mide su estabilidad con tres semillas, la s
 una versión nueva. Un reentrenamiento real tendría que redefinir antes la referencia, recalcular el
 umbral sobre ella y no sobre las filas que se van a monitorear, y redeclarar la línea con la nueva
 validación temporal.
+
+---
+
+## 10 · Despliegue (Curso IV)
+
+El Curso IV despliega **este mismo artefacto, sin reentrenar**: la API verifica su sha256 sobre los
+bytes antes de deserializarlo, y no arranca si no es el de la sección 1 (ADR 0014). Cómo se
+construye y se entrega está en el `README.md`, sección d; aquí, lo que cambia para quien usa el
+modelo.
+
+### Dónde corre
+
+- **En una imagen Docker**, `docker.io/diegoballesteros/fraud-detection-api`, un tag por commit
+  (`sha-<7>`) más `latest`. La imagen instala solo la base y el grupo `api`: no tiene mlflow, shap,
+  optuna, evidently ni matplotlib (ADR 0015), y el CD lo verifica en cada corrida.
+- **En Render, en la instancia gratuita:** `https://fraud-detection-api-tv2r.onrender.com`. Cada
+  merge a `main` la redespliega por su deploy hook; en el commit `f28328f`, del hook a servir el
+  commit pasaron 43,3 s, y el smoke test pasó contra la URL pública (resumen del CD, `README.md`,
+  sección d.5).
+- **En el Model Registry,** la versión 1 tiene el alias `production` y las etiquetas
+  `deployment.platform`, `deployment.url` y `deployment.image` (ADR 0018, nota del turno 8C).
+- **En local,** la misma imagen corre con `docker compose`, junto a Prometheus y Grafana (ADR 0018).
+
+### Cómo se consume
+
+- **`POST /predict`, una transacción:** los cinco campos crudos de la sección 1 y ninguno más,
+  con el contrato de `src/fraud_detection/serving/contract.py` (`README.md`, sección b). Un campo de
+  más o de menos, un `type` desconocido, un monto negativo o no finito, o un valor de otro tipo
+  JSON dan 422, antes de llegar al modelo. La etiqueta nunca entra por aquí.
+- **La respuesta** trae `fraud_probability`, que es **el puntaje de la sección 1, no una
+  probabilidad calibrada**; `is_fraud`, que es ese puntaje contra el umbral; el umbral mismo; los
+  montos fuera de referencia; y la identidad del artefacto (nombre, versión del registro, sha256).
+- **`POST /feedback`, la etiqueta diferida:** el `request_id` de una predicción y su `is_fraud`
+  real, para el recall y la precisión en línea (ADR 0014, nota del turno 8B).
+- **Por lotes:** `scripts/batch_predict.py` puntúa un periodo entero con el mismo artefacto y el
+  mismo umbral. Sobre producción reproduce EVAL-011 en conteos enteros: 3.727 de 3.736 fraudes y un
+  falso positivo (`reports/deliverables/batch_summary.json`).
+- **El uso previsto no cambia** (sección 2): `is_fraud: true` manda la transacción a la cola de un
+  analista; no la bloquea.
+
+### El umbral
+
+**0,42775088540908546**, el de las secciones 4 y 5 (ADR 0011). La API no lo recalcula ni lo recibe
+del cliente: lo importa del paquete (`monitoring/performance.py`, `OPERATING_THRESHOLD`), y lo
+informan `/info` y cada respuesta. **Consecuencia:** lo que la API decide es exactamente lo que
+EVAL-011 midió, y el batch lo prueba con los mismos conteos. Las cifras de la sección 5 son las del
+servicio desplegado, sobre las mismas filas.
+
+### El monitoreo en línea
+
+Lo medido en las dos simulaciones de evidencia, 3.000 filas de producción cada una contra la API
+de `docker compose` (`docs/analysis/online_monitoring.md`):
+
+| Señal | Sin desplazamiento (A) | Qué significaría que se moviera |
+|---|---|---|
+| Tasa de alertas, sin etiquetas | 0,867% (IC 95%: 0,592%–1,267%); producción entera, por lotes, 0,648% | Es la única señal del modelo disponible en el momento. Una caída con el volumen estable es la primera pista de que el fraude cambió de forma: en el control positivo bajó de 0,533% a 0,267% |
+| Peticiones fuera de referencia, contra la esperada (0,2827%, ADR 0016) | 0,300% (IC 95%: 0,158%–0,569%), 1,06 veces la esperada | Una tasa **sostenida** sobre la esperada. Una marca suelta no dice nada: con 3.000 peticiones se esperan 8,5 |
+| Recall y precisión en línea, con `/feedback` | 1,000 de 26 fraudes y 1,000 de 26 alertas | Con 26 fraudes, el intervalo del recall baja hasta 0,871: no distingue 0,997 de 0,9. Para que un solo fraude perdido no cruce la línea de 0,9934 (sección 9) hacen falta al menos 152 fraudes etiquetados |
+
+**El control positivo vuelve visible la limitación de la sección 3.** Con `amount` ×10 en la mitad
+de la corrida B, el detector por petición y Evidently encuentran el desplazamiento en `amount`, y el
+recall en línea de esa mitad cae a 0,056 (1 de 18), sobre filas que sin desplazar salieron 18 de 18.
+No es degradación: el desplazamiento rompe la firma `amount == oldbalanceOrg`, y el modelo lee esas
+filas como transacciones sin la firma del fraude de PaySim. Un fraude real que dejara de vaciar la
+cuenta exacta tendría el mismo efecto; las señales sin etiquetas que se movieron juntas son el drift
+de `amount` y la caída de la tasa de alertas, y lo que lo confirma es el recall, que necesita
+etiquetas (esto último es inferencia, no medición).
+
+### Límites en línea
+
+- **La instancia gratuita de Render** tiene 512 MB y 0,1 de CPU, se duerme tras 15 minutos sin
+  tráfico y tarda cerca de un minuto en despertar (ADR 0017; medido en sus logs, unos 29,6 s hasta
+  *Application startup complete*). Al despertar arranca un proceso nuevo: los contadores de
+  Prometheus y la memoria de `/feedback` vuelven a 0, y una etiqueta de una predicción anterior
+  recibe 404. Su disco es efímero, y nadie recolecta sus métricas de forma continua: el job que lo
+  hace se activa solo para capturar evidencia (ADR 0018).
+- **Memoria:** el RSS del proceso es 217,6 MiB en reposo y 220,6 MiB tras 200 predicciones (CD del
+  commit `f28328f`), y la memoria de `/feedback` llena suma unos 10,67 MiB (ADR 0014, nota del turno
+  8B): menos de la mitad de los 512 MB.
+- **Latencia a 0,1 de CPU:** p50 de 59,8 ms y p95 de 231,3 ms, medidas en local con el contenedor
+  limitado a 0,1 de CPU (ADR 0014, nota del turno 7A). **En Render no se midió**: la cifra es de la
+  misma imagen con la misma cuota, no del servicio.
+- **La ventana de las etiquetas:** `/feedback` recuerda las últimas 100.000 predicciones; a 2 por
+  segundo son unas 14 horas, y una etiqueta que llega después recibe 404.
+- **`/feedback` no tiene autenticación.** Solo acepta un `request_id` que la misma instancia emitió,
+  una vez, pero quien hizo una predicción puede mandarle una etiqueta falsa: el recall en línea vale
+  lo que valen las etiquetas que llegan.
+- **Las etiquetas de la evidencia son simuladas:** llegan todas, correctas y al instante. En una
+  operación real llegarían tarde y solo para una parte, y el recall en línea sería el primero en
+  faltar.
+- **Las entradas no se guardan.** La API registra el `request_id`, el puntaje, la decisión y los
+  campos fuera de referencia, pero no los cinco campos: el reporte de Evidently en línea sale del log
+  del simulador, y en una operación real no habría con qué armarlo.
+- **Un solo proceso.** La memoria de `/feedback` vive en el proceso: con más de un worker o de una
+  instancia, una etiqueta podría llegar a un proceso que no emitió su `request_id`.
