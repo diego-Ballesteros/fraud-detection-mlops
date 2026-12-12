@@ -1,7 +1,7 @@
 """The REST API: ``create_app`` builds it, and its startup loads the model and the baseline once.
 
 D7 (ADR 0014): the API's logic lives in the package, under mypy and tests; ``app/main.py`` only
-mounts it. Endpoints, as ``docs/ROADMAP.md`` section 5.2 lists them (``/feedback`` is phase 8):
+mounts it. Endpoints, as ``docs/ROADMAP.md`` section 5.2 lists them:
 
 - ``GET /``: status and links. ``HEAD`` too, the probe Render sends when it starts the service.
 - ``GET /health``: ``{"status": "healthy"}``, or 503 while the model is not loaded. ``HEAD`` too,
@@ -9,6 +9,9 @@ mounts it. Endpoints, as ``docs/ROADMAP.md`` section 5.2 lists them (``/feedback
 - ``GET /info``: the artifact's identity, the threshold, the input fields, the derived features,
   the package version, and the commit and image from ``GIT_SHA`` and ``IMAGE_TAG``.
 - ``POST /predict``: one transaction, validated by ``serving.contract``.
+- ``POST /feedback``: the delayed real label of a past prediction, by its ``request_id``; 404 if
+  this instance does not hold that prediction, 409 if it was labelled already
+  (``serving.feedback``). The label never travels in ``/predict``.
 - ``GET /monitor``: the Lab 10 style JSON summary, read from the same Prometheus samples.
 - ``GET /metrics``: the Prometheus exposition of the app's own registry, OpenMetrics or the
   classic text format as the ``Accept`` header negotiates (``serving.metrics``).
@@ -29,7 +32,11 @@ contract and then failed while its 422 was being written, so the client got a 50
 numbers of the echo written as text.
 
 **One log line per prediction**, JSON on stdout: request id, score, decision and the fields out
-of reference. Nothing is written to files: Render's disk is ephemeral.
+of reference; and one per label received, with its outcome. Nothing is written to files: Render's
+disk is ephemeral.
+
+**``/feedback`` has no authentication** (ADR 0014, turn 8B note). What limits it is that it only
+accepts a ``request_id`` this same instance issued and still remembers, and each one once.
 """
 
 import json
@@ -57,7 +64,19 @@ from fraud_detection.features.builder import DERIVATION_INPUTS
 from fraud_detection.monitoring.performance import OPERATING_THRESHOLD
 from fraud_detection.serving.artifact import LoadedArtifact, load_artifact
 from fraud_detection.serving.baseline import BASELINE_PATH, ReferenceBaseline
-from fraud_detection.serving.contract import ModelIdentity, PredictionResponse, TransactionRequest
+from fraud_detection.serving.contract import (
+    OUTCOMES,
+    FeedbackRequest,
+    FeedbackResponse,
+    ModelIdentity,
+    PredictionResponse,
+    TransactionRequest,
+)
+from fraud_detection.serving.feedback import (
+    AlreadyLabelledError,
+    FeedbackStore,
+    UnknownPredictionError,
+)
 from fraud_detection.serving.metrics import UNMATCHED_PATH, ServingMetrics, create_metrics
 
 GIT_SHA_ENV: Final[str] = "GIT_SHA"
@@ -141,13 +160,20 @@ def json_safe(value: Any) -> Any:
     return value
 
 
+def _ratio(part: float, whole: float) -> float | None:
+    """``part / whole`` in [0, 1]; ``None`` when there is nothing to divide by."""
+    return part / whole if whole else None
+
+
 def _log_prediction(record: dict[str, Any]) -> None:
     """Write one structured line to stdout, where Docker and Render collect it."""
     print(json.dumps(record), flush=True)
 
 
 def create_app(
-    artifact_path: Path = settings.ARTIFACT_PATH, baseline_path: Path = BASELINE_PATH
+    artifact_path: Path = settings.ARTIFACT_PATH,
+    baseline_path: Path = BASELINE_PATH,
+    feedback_capacity: int = settings.FEEDBACK_CAPACITY,
 ) -> FastAPI:
     """Build the API with its own metrics registry; its startup loads the model and the baseline.
 
@@ -155,11 +181,13 @@ def create_app(
         artifact_path: The serialized Pipeline; its sha256 must be ``settings.ARTIFACT_SHA256``.
         baseline_path: The reference baseline JSON written by
             ``scripts/build_reference_baseline.py``.
+        feedback_capacity: How many recent predictions ``/feedback`` can match a label with.
 
     Returns:
         The FastAPI app.
     """
     metrics: ServingMetrics = create_metrics()
+    feedback_store = FeedbackStore(feedback_capacity)
     runtime = _Runtime()
     git_sha = os.environ.get(GIT_SHA_ENV, UNKNOWN)
     image_tag = os.environ.get(IMAGE_TAG_ENV, UNKNOWN)
@@ -275,6 +303,7 @@ def create_app(
             latency_seconds=latency,
         )
         request_id = uuid.uuid4()
+        feedback_store.remember(request_id, is_fraud)
         _log_prediction(
             {
                 "event": "prediction",
@@ -293,13 +322,54 @@ def create_app(
             model=identity(artifact),
         )
 
+    @app.post(
+        "/feedback",
+        responses={
+            404: {"description": "This instance never issued that request_id, or discarded it."},
+            409: {"description": "That prediction already received its label."},
+        },
+    )
+    def feedback(label: FeedbackRequest) -> FeedbackResponse:
+        """Match the real label of a past prediction with what was predicted, once."""
+        runtime.require()
+        try:
+            predicted, outcome = feedback_store.label(label.request_id, label.is_fraud)
+        except UnknownPredictionError:
+            raise HTTPException(
+                status_code=404,
+                detail="Unknown request_id: never issued by this instance, or already discarded",
+            ) from None
+        except AlreadyLabelledError:
+            raise HTTPException(
+                status_code=409, detail="This prediction already received its label"
+            ) from None
+        metrics.observe_feedback(outcome)
+        _log_prediction(
+            {"event": "feedback", "request_id": str(label.request_id), "outcome": outcome}
+        )
+        return FeedbackResponse(
+            request_id=label.request_id,
+            outcome=outcome,
+            predicted_is_fraud=predicted,
+            is_fraud=label.is_fraud,
+        )
+
     @app.get("/monitor")
     def monitor() -> dict[str, Any]:
-        """The Lab 10 style summary, read from the same samples ``/metrics`` exposes."""
+        """The Lab 10 style summary, read from the same samples ``/metrics`` exposes.
+
+        ``recall_online`` and ``precision_online`` are ratios in [0, 1] over the labels received
+        through ``/feedback``, at the API's threshold; ``None`` while their denominator is 0.
+        """
         predictions = metrics.value("prediction_requests_total")
         drift = metrics.value("prediction_drift_total")
         fraud = metrics.value("fraud_alerts_total")
         expected = metrics.value("prediction_drift_expected_ratio")
+        outcomes = {
+            outcome: metrics.value("prediction_feedback_total", {"outcome": outcome})
+            for outcome in OUTCOMES
+        }
+        tp, fp, fn = outcomes["tp"], outcomes["fp"], outcomes["fn"]
         return {
             "predictions": int(predictions),
             "drift_alerts": int(drift),
@@ -307,6 +377,9 @@ def create_app(
             "expected_drift_percentage": 100.0 * expected if runtime.loaded else None,
             "fraud_alerts": int(fraud),
             "fraud_alert_percentage": _percentage(fraud, predictions),
+            "feedback_received": int(sum(outcomes.values())),
+            "recall_online": _ratio(tp, tp + fn),
+            "precision_online": _ratio(tp, tp + fp),
             "model": identity(runtime.artifact).model_dump() if runtime.artifact else None,
             "status": HEALTHY if runtime.loaded else UNAVAILABLE,
         }

@@ -91,6 +91,15 @@ class Settings(BaseSettings):
     )
     """The raw columns the artifact reads, in order; every other column of a row is ignored."""
 
+    FEEDBACK_CAPACITY: ClassVar[int] = 100_000
+    """How many recent predictions the API remembers to match a delayed label (``/feedback``).
+
+    Past it, the oldest prediction is discarded, and its label gets a 404. At the simulator's
+    local rate (50 predictions per second) the window is about 33 minutes; at Render's 2 per
+    second, about 14 hours. Its cost when full is measured in ADR 0014 (turn 8B note); Render's
+    free instance has 512 MB.
+    """
+
     mlflow_tracking_uri: str | None = None
     mlflow_tracking_username: str | None = None
     mlflow_tracking_password: SecretStr | None = None

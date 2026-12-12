@@ -6,7 +6,11 @@ and two apps never share a counter. The process collector is registered in that 
 On Linux it exposes ``process_cpu_seconds_total`` and ``process_resident_memory_bytes``; on
 Windows it exposes nothing, because it reads ``/proc``.
 
-``prediction_feedback_total`` (online recall with delayed labels) is phase 8 and is not here.
+**Every label value that is known in advance is born at 0.** ``prediction_feedback_total``
+creates its four ``outcome`` series (tp, fp, fn, tn) when the registry is built, so they are in
+``/metrics`` at 0 before the first label arrives. A series that appears with its first increment
+loses that increment in ``rate()`` and ``increase()``: Prometheus never saw it at 0
+(docs/ERRORS_AND_LEARNINGS.md, ERR-032).
 
 **The score buckets are declared, and the threshold is one of them,** so the histogram splits
 the scores exactly where the decision does. A bucket counts the scores *at or below* its bound,
@@ -36,6 +40,7 @@ from prometheus_client import (
 from prometheus_client.exposition import choose_encoder
 
 from fraud_detection.monitoring.performance import OPERATING_THRESHOLD
+from fraud_detection.serving.contract import OUTCOMES, Outcome
 
 SCORE_BUCKETS: Final[tuple[float, ...]] = (
     0.0001,
@@ -77,6 +82,7 @@ class ServingMetrics:
         http_requests: Requests by method, route template and status code.
         http_request_duration: End-to-end latency by method and route template.
         model_info: 1, labelled with the artifact and the commit being served.
+        prediction_feedback: Delayed labels received, by outcome (tp, fp, fn, tn).
     """
 
     registry: CollectorRegistry
@@ -89,6 +95,7 @@ class ServingMetrics:
     http_requests: Counter
     http_request_duration: Histogram
     model_info: Gauge
+    prediction_feedback: Counter
 
     def set_model(
         self, *, registry_version: str, sha256: str, git_sha: str, expected_drift_ratio: float
@@ -137,11 +144,20 @@ class ServingMetrics:
         self.http_requests.labels(method=method, path=path, status=str(status)).inc()
         self.http_request_duration.labels(method=method, path=path).observe(seconds)
 
-    def value(self, sample: str) -> float:
-        """Read one unlabelled sample back from the registry.
+    def observe_feedback(self, outcome: Outcome) -> None:
+        """Count one delayed label, by the outcome it gave its prediction.
+
+        Args:
+            outcome: ``tp``, ``fp``, ``fn`` or ``tn``.
+        """
+        self.prediction_feedback.labels(outcome=outcome).inc()
+
+    def value(self, sample: str, labels: dict[str, str] | None = None) -> float:
+        """Read one sample back from the registry.
 
         Args:
             sample: The sample name, such as ``prediction_requests_total``.
+            labels: The sample's labels, for a labelled metric; ``None`` for an unlabelled one.
 
         Returns:
             Its current value.
@@ -149,9 +165,9 @@ class ServingMetrics:
         Raises:
             KeyError: If the registry has no such sample: an unknown name is an error, not 0.
         """
-        found = self.registry.get_sample_value(sample)
+        found = self.registry.get_sample_value(sample, labels)
         if found is None:
-            raise KeyError(f"No sample {sample!r} in the registry")
+            raise KeyError(f"No sample {sample!r} with labels {labels} in the registry")
         return float(found)
 
     def exposition(self, accept: str | None = None) -> tuple[bytes, str]:
@@ -172,10 +188,19 @@ def create_metrics() -> ServingMetrics:
     """Build the catalog in a new registry, with the process collector registered there.
 
     Returns:
-        The metrics, all at zero; ``set_model`` publishes the model once it is loaded.
+        The metrics, all at zero, the four feedback outcomes included; ``set_model`` publishes
+        the model once it is loaded.
     """
     registry = CollectorRegistry()
     ProcessCollector(registry=registry)
+    prediction_feedback = Counter(
+        "prediction_feedback_total",
+        "Delayed labels received through /feedback, by the outcome of their prediction.",
+        labelnames=("outcome",),
+        registry=registry,
+    )
+    for outcome in OUTCOMES:
+        prediction_feedback.labels(outcome=outcome)  # born at 0 (ERR-032)
     return ServingMetrics(
         registry=registry,
         prediction_requests=Counter(
@@ -225,4 +250,5 @@ def create_metrics() -> ServingMetrics:
             labelnames=("registry_version", "sha256", "git_sha"),
             registry=registry,
         ),
+        prediction_feedback=prediction_feedback,
     )

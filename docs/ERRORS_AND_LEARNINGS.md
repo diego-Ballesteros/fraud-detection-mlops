@@ -942,3 +942,121 @@ correlativo.
 - **Aprendizaje:** un cambio de `.gitattributes` se verifica en la copia de trabajo, no solo en
   el índice; y un script que corre bien en Git Bash no prueba que corra en Linux.
 - **Referencias:** `.gitattributes`, `.github/scripts/container_checks.sh`.
+
+### ERR-032 · Un error aislado no aparecía en el panel de errores de Grafana · 2026-12-09
+
+- **Síntoma:** en el turno 8A, con el stack de compose arriba, el smoke test y 48 predicciones,
+  el panel "Errores por código de estado", que graficaba
+  `sum by (status, path) (rate(http_requests_total{status=~"[45].."}[$__rate_interval]))`,
+  mostraba la serie `422 /predict` plana en 0, aunque Prometheus tenía
+  `http_requests_total{status="422"}` en 2. Lo mismo pasó con `POST /predict` en *Peticiones por
+  segundo* y en la latencia después de la primera ráfaga. Medido:
+  `max_over_time(sum by (status) (rate(http_requests_total{status=~"[45].."}[1m]))[10m:15s])` dio
+  0 para el 422 (2 respuestas) y para un 404 de control (1 respuesta).
+- **Mecanismo:** `http_requests_total` tiene etiquetas (`method`, `path`, `status`), y
+  prometheus-client crea la serie de cada combinación la primera vez que la incrementa: antes del
+  primer 422, esa serie no está en `/metrics`. El primer scrape que la ve ya la encuentra en 1 o
+  en 2. `rate()` e `increase()` usan las diferencias entre las muestras de la ventana y no suponen
+  que una serie nueva empezó en 0, así que el valor con el que nace no entra nunca en la tasa. Si
+  ese código no se repite, su tasa es 0 para siempre. Los contadores sin etiquetas
+  (`prediction_requests_total`, `prediction_drift_total`, `fraud_alerts_total`) no tienen el
+  problema: existen en 0 desde que arranca la app, y por eso los paneles del modelo sí vieron la
+  primera ráfaga. La exposición OpenMetrics trae el momento de creación de cada serie
+  (`http_requests_created`), pero Prometheus 3.16.0, con su configuración por defecto, lo ingiere
+  como una serie más y no como el 0 inicial del contador: medido, hay siete familias `*_created`
+  en su base.
+- **Cómo se detectó:** la verificación del turno mandó cada consulta del dashboard a
+  `/api/ds/query` de Grafana. El chequeo automático salió en verde, porque la consulta devolvía
+  una serie, aunque sus valores eran 0. El defecto se vio al mirar el dashboard renderizado con
+  Edge headless.
+- **Corrección:** el panel de errores grafica el conteo acumulado por código y ruta, en
+  escalones, y no una tasa: un error aislado aparece en el scrape siguiente. Medido con el mismo
+  control, el 404 aparece en 1 y el 422 en 2. *Peticiones por segundo* y la latencia siguen con
+  `rate()`, que es lo que miden, y declaran el límite en su descripción y en
+  `monitoring/README.md`: solo pierden lo que llega en el primer scrape de una serie nueva. La API
+  no se tocó, por regla del turno.
+- **Defensa:** nivel 3: está escrito aquí, en las descripciones de los paneles y en
+  `monitoring/README.md`. Dos caminos lo subirían de nivel y quedan para el Arquitecto: que la API
+  inicialice en 0 las combinaciones conocidas de `http_requests_total`, o la opción
+  `created-timestamp-zero-ingestion` de Prometheus, que figura en el `--help` de 3.16.0. Si esa
+  opción se aplica al formato OpenMetrics de texto que negocia esta API no se verificó.
+- **Aprendizaje:** una tasa no muestra el evento con el que nace una serie con etiquetas; para
+  eventos raros, como los errores, se grafica el conteo. Y una consulta que "devuelve datos" no
+  prueba que el panel muestre lo que tiene que mostrar, porque 0 también es un dato: el panel se
+  mira con un caso cuyo valor esperado se conoce (`docs/METHODOLOGY.md`, sección 6.4).
+- **Referencias:** ADR 0018, `monitoring/grafana/dashboards/fraud-api.json`,
+  `src/fraud_detection/serving/metrics.py`.
+
+### ERR-033 · Un `request_id` válido daba 422 con el contrato estricto · 2026-12-09
+
+- **Síntoma:** en el turno 8B, `FeedbackRequest` se escribió primero estricto entero
+  (`strict=True`, como `TransactionRequest`). Probado a través de FastAPI con una app mínima,
+  antes de escribir el endpoint, un cuerpo válido (`{"request_id": "<uuid4 en texto>",
+  "is_fraud": true}`) recibía **422**, con el tipo de error `is_instance_of`. Los seis cuerpos
+  probados dieron 422, el válido incluido.
+- **Mecanismo:** FastAPI no valida el cuerpo en modo JSON. Lo parsea con `request.json()` y valida
+  el `dict` que resulta con `TypeAdapter.validate_python` (`fastapi/_compat/v2.py`, FastAPI
+  0.146.0). En modo estricto, pydantic acepta en modo Python solo una instancia de `uuid.UUID`
+  para un campo `UUID`, y el texto solo en modo JSON. Medido con pydantic 2.14.1: el mismo texto
+  pasa por `model_validate_json` y falla por `model_validate` con `is_instance_of`. JSON no tiene
+  un tipo UUID, así que por esa ruta ningún cliente podía mandar un `request_id` válido.
+  `TransactionRequest` no tiene el problema porque sus tipos (entero, número y texto) son los
+  mismos en JSON y en Python.
+- **Cómo se detectó:** probando el contrato por donde entra el cliente, con `TestClient`. Un test
+  con `model_validate_json` habría pasado y habría escondido el defecto.
+- **Corrección:** `request_id` es el único campo no estricto (`Field(strict=False)`). Un UUID en
+  texto se parsea, y un entero o un texto mal formado siguen dando 422 (`uuid_type`,
+  `uuid_parsing`). `is_fraud` sigue estricto: `1` y `"true"` dan 422 (`bool_type`). Medido en la
+  misma app mínima.
+- **Defensa:** nivel 2. `test_a_label_lands_in_its_outcome` manda el `request_id` en texto, como
+  lo manda un cliente: si el campo vuelve a ser estricto, da 422 y el test falla. Los 422 del
+  contrato están en `test_an_invalid_feedback_body_is_422_and_counts_nothing`.
+- **Aprendizaje:** en el cuerpo de una petición de FastAPI, `strict=True` se evalúa en modo
+  Python, no en modo JSON. Un campo cuyo tipo en JSON viaja como texto, como `UUID`, no puede ser
+  estricto ahí. Un contrato se prueba por la misma ruta por la que entra el cliente.
+- **Referencias:** `src/fraud_detection/serving/contract.py` (`FeedbackRequest`), ADR 0014 (nota
+  del turno 8B), `tests/test_serving_app.py`.
+
+### ERR-034 · Los paneles de recall y precisión no daban las cuentas del simulador · 2026-12-09
+
+- **Síntoma:** en el turno 8B, después de la corrida A del simulador (3.000 filas, 26 fraudes, 26
+  etiquetas `tp`), el conteo al lado del recall en línea, que era
+  `sum(increase(prediction_feedback_total{outcome=~"tp|fn"}[$__range]))`, dio **29,17** por
+  `/api/ds/query` de Grafana, con el rango de 04:07:30 a 04:09:30 UTC. Prometheus tenía los
+  contadores en 26 y 0, y el resumen del simulador y `/monitor`, 26. Después de la corrida B
+  (control positivo), sobre su rango (04:14:00 a 04:15:40), el cociente
+  `increase(tp) / increase(tp + fn)` dio un recall de **0,351** y una precisión de **0,754**; las
+  cuentas de la corrida son 9 de 26 (0,346) y 9 de 12 (0,750).
+- **Mecanismo:** `increase()` no resta el primer valor del rango al último: extrapola la tasa media
+  de las muestras hasta los bordes del rango. Las muestras iban de 04:07:32,18 (0) a 04:09:17,18
+  (26), 105 s; el rango terminaba 12,82 s después de la última, menos que 1,1 veces el intervalo
+  medio (15 s), así que la extrapolación llega hasta el borde: 26 × (105 + 12,82) / 105 = 29,1745,
+  el valor exacto que devolvió. Hacia el principio no extrapola, porque la serie empieza en 0
+  (nació en 0, ERR-032). La extrapolación supone que el contador siguió creciendo, y el tráfico
+  se había detenido 40 s antes del final del rango. **En el cociente el factor no siempre se
+  cancela.** En la corrida A sí, porque `tp` y `fn` empezaban el rango en 0 y se extrapolaron por
+  el mismo factor. En el rango de B, `tp` empezaba en 26 (los de A) y `fn` en 0: Prometheus no
+  extrapola hacia el principio una serie que empieza en 0, porque la tasa media la llevaría
+  debajo de 0, y sí extrapola la que empieza en 26. Los dos términos quedan multiplicados por
+  factores distintos, y el cociente se sesga.
+- **Cómo se detectó:** comparando el valor de cada consulta del panel con el número que la corrida
+  conocía, no solo verificando que la consulta devolviera datos. El conteo se vio en la corrida A.
+  El sesgo del cociente se vio recién en la B: en la A el cociente coincidía, y la primera
+  corrección, que solo cambió el conteo, afirmaba aquí que el cociente era exacto.
+- **Corrección:** el conteo y los dos términos del cociente son
+  `sum(max_over_time(x[$__range]) - min_over_time(x[$__range]))`: el contador al final del rango
+  menos el del principio, sin extrapolar. Medido: en el rango de A, recall 1, precisión 1 y 26 y
+  26 etiquetados; en el de B, recall 0,34615, precisión 0,75 y 26 y 12. Son las cuentas del
+  simulador. El límite: la cuenta es exacta mientras la API no se reinicie dentro del rango, y
+  pierde lo que llegue entre el principio del rango y el primer scrape que cae dentro de él (a lo
+  sumo 15 s de tráfico). Los dos límites están en la descripción de los paneles.
+- **Defensa:** nivel 3: está escrito aquí y en las descripciones. `tests/test_dashboard.py`
+  verifica que las métricas existan, no lo que vale una consulta; eso necesita un Prometheus con
+  datos conocidos.
+- **Aprendizaje:** `increase()` sobre un rango es una estimación de la tasa por la duración, no un
+  conteo, y la extrapolación depende de cada serie. Para mostrar cuántos eventos hubo en un rango,
+  y para un cociente de conteos, se resta el contador. Un cociente que coincide en un caso no
+  prueba que coincida en otro: se verifica con un caso en el que las series empiecen en valores
+  distintos.
+- **Referencias:** `monitoring/grafana/dashboards/fraud-api.json` (paneles *Recall en línea* y
+  *Precisión en línea*), ERR-032.
