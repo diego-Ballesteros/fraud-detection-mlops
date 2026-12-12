@@ -237,7 +237,10 @@ estén. Dos formas, las dos con el mismo comando:
 **GitHub Actions** con `schedule`, en un runner que pueda leer los datos: uno *self-hosted* con el
 parquet en disco, o uno de GitHub con un paso previo que lo descargue de un almacenamiento externo
 con credenciales en *secrets*. Los CSV salen como artefacto de la corrida, no como commit. Las
-versiones de `checkout` y `setup-uv` son las de `ci.yml`:
+versiones de `checkout` y `setup-uv` son las de `ci.yml`. La de `upload-artifact` es su versión
+mayor vigente, `v7`, fijada por mayor como `checkout`, la otra acción oficial de GitHub: su última
+versión es la v7.0.2, y su README usa `@v7` en todos los ejemplos (verificado en GitHub el
+2026-12-12):
 
 ```yaml
 on:
@@ -254,7 +257,7 @@ jobs:
           python-version: "3.11"
       - run: uv sync --locked
       - run: uv run python scripts/batch_predict.py --input /datos/production.parquet
-      - uses: actions/upload-artifact@<versión>   # sin verificar: se fija al implementarlo
+      - uses: actions/upload-artifact@v7
         with:
           name: batch-predictions
           path: |
@@ -262,11 +265,13 @@ jobs:
             reports/deliverables/batch_summary.json
 ```
 
-## La evidencia (turnos 8D y 8C)
+## La evidencia (turnos 8D, 8C y 9B)
 
-Las capturas están en `evidence/`, tomadas con el stack levantado y las dos simulaciones de evidencia
-(A y B, arriba) contra `http://localhost:8000`. La lectura de cada una, con las cifras de los logs, está
-en [`docs/analysis/online_monitoring.md`](../docs/analysis/online_monitoring.md).
+Las ocho capturas están en `evidence/`. Las de Grafana y Prometheus se tomaron con el stack levantado
+y las dos simulaciones de evidencia (A y B, arriba) contra `http://localhost:8000`; las dos de
+Evidently, en el turno 9B, de los reportes HTML en línea abiertos en el navegador. La lectura de cada
+una, con las cifras de los logs, está en
+[`docs/analysis/online_monitoring.md`](../docs/analysis/online_monitoring.md).
 
 | Archivo | Qué muestra |
 |---|---|
@@ -276,7 +281,10 @@ en [`docs/analysis/online_monitoring.md`](../docs/analysis/online_monitoring.md)
 | `grafana_positive_control_quality.png` | Corrida B: recall en línea 34,6% de 26 fraudes y precisión 75,0% de 12 alertas, con la fila Aplicación sin errores. La caída es efecto del desplazamiento, que rompe la firma `amount == oldbalanceOrg`, no degradación del modelo |
 | `prometheus_requests.png` | La consulta del enunciado `prediction_requests_total`, con `job="fastapi"` e `instance="api:8000"`: 6.000, después de las dos corridas |
 | `prometheus_drift.png` | La consulta `prediction_drift_total`, igual: 48 = 9 de A + 39 de B |
+| `evidently_online_drift.png` | La tabla *Data Drift Summary* de `reports/deliverables/online_drift_report.html`, la corrida A: 2 de 6 columnas con drift, `score` (Wasserstein normalizada 0,272) y `hour` (Jensen-Shannon 0,199); montos, saldos y tipo debajo del umbral de 0,1. "Dataset Drift is NOT detected": deriva un tercio de las columnas, y la regla de conjunto de Evidently pide la mitad |
+| `evidently_positive_control.png` | La misma tabla de `online_drift_report_shift.html`, la mitad desplazada de B: 3 de 6, con `amount` (2,747) primero, la columna que el control desplazó, y después `hour` (0,158) y `score` (0,107). "Dataset Drift is detected" |
 
-La evidencia de Evidently son los dos HTML de `reports/deliverables/`, no una captura. El job de
-Render (`prometheus_render.png`, opcional en el plan) no se capturó. Si una captura cambia, el
+La evidencia completa de Evidently son los dos HTML de `reports/deliverables/`; las capturas muestran
+solo su tabla de resumen. El job de Render (`prometheus_render.png`, opcional en el plan) no se
+capturó. Si una captura cambia, el
 archivo se reemplaza con el mismo nombre.
