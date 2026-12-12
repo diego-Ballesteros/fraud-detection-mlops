@@ -1,6 +1,11 @@
-"""The Evidently report: the HTML deliverable of the monitoring, in ``reports/deliverables/``.
+"""The Evidently reports: the HTML deliverables of the monitoring, in ``reports/deliverables/``.
 
-One ``Report``, with current = production and reference = the reference period:
+Two reports. The first, of phase 4, is the production period against the reference period,
+with labels. The second, of phase 8, is the online report: what the API received in a
+simulation against a sample of the reference period (``build_online_report``, at the end).
+
+The phase 4 report is one ``Report``, with current = production and reference = the reference
+period:
 
 - ``DataDriftPreset`` over the 11 model features, with PSI for every column.
 - ``ClassificationPreset`` at the fixed threshold (``performance.OPERATING_THRESHOLD``), on
@@ -18,6 +23,15 @@ they would take that path. Declared categorical, Evidently compares their value 
 exactly, as ``drift`` does, and the two instruments must agree on those eight features. On the
 three money features the bins differ by design (``drift`` takes them from the reference
 only), and so do the values.
+
+**The online report lets Evidently choose each test.** Its six columns are declared by type,
+as above: ``amount``, ``oldbalanceOrg``, ``oldbalanceDest`` and the score numerical; ``type``
+and the hour of the day categorical, the hour because the question is how the volume spreads
+over the 24 hours, and an ordinal hour would put 23 and 0 at the ends of a scale. No method is
+imposed: in 0.7.23 Evidently picks it by the size of the reference (above 1,000 rows, the
+normed Wasserstein distance for a numerical column with more than 5 values and the
+Jensen-Shannon distance for a categorical one; at most 1,000, KS and chi-squared), read in its
+``_get_default_stattest``. ``column_drift`` reads back the method it chose and its verdict.
 
 **Telemetry.** Evidently ships a telemetry client. In 0.7.23 only its UI, service and
 collector import it, not report generation (read in the code, not measured). ``DO_NOT_TRACK``,
@@ -39,11 +53,42 @@ from evidently.core.report import Snapshot
 from evidently.presets import ClassificationPreset, DataDriftPreset
 
 from fraud_detection.data.schema import TARGET_COLUMN
+from fraud_detection.features.builder import HOURS_PER_DAY
 from fraud_detection.monitoring.drift import PSI_MODERATE
 from fraud_detection.monitoring.performance import OPERATING_THRESHOLD
 
 SCORE_COLUMN: Final[str] = "score"
 """The artifact's probability of fraud, the column Evidently thresholds."""
+
+HOUR_COLUMN: Final[str] = "hour"
+"""The hour of the day of a request, ``step % 24``, in the online report."""
+
+ONLINE_NUMERICAL: Final[tuple[str, ...]] = (
+    "amount",
+    "oldbalanceOrg",
+    "oldbalanceDest",
+    SCORE_COLUMN,
+)
+"""The online report's numerical columns: the three money fields and the score."""
+
+ONLINE_CATEGORICAL: Final[tuple[str, ...]] = ("type", HOUR_COLUMN)
+"""The online report's categorical columns: the transaction type and the hour of the day."""
+
+ONLINE_COLUMNS: Final[tuple[str, ...]] = (
+    "type",
+    "amount",
+    "oldbalanceOrg",
+    "oldbalanceDest",
+    HOUR_COLUMN,
+    SCORE_COLUMN,
+)
+"""The online report's columns, in the order the report shows them."""
+
+DRIFT_FAILED: Final[str] = "FAIL"
+"""Status of Evidently's drift test on a column whose drift it detected."""
+
+DRIFT_PASSED: Final[str] = "SUCCESS"
+"""Status of Evidently's drift test on a column whose drift it did not detect."""
 
 _METRIC_TYPE_PREFIX: Final[str] = "evidently:metric_v2:"
 
@@ -156,3 +201,102 @@ def save_report(snapshot: Snapshot, path: Path) -> int:
     path.parent.mkdir(parents=True, exist_ok=True)
     snapshot.save_html(str(path))
     return path.stat().st_size
+
+
+# --- The online report ------------------------------------------------------------------
+
+
+def online_frame(rows: pd.DataFrame, scores: np.ndarray) -> pd.DataFrame:
+    """The columns of the online report, from raw request fields and their scores.
+
+    Args:
+        rows: Rows with ``step``, ``type`` and the three money fields, as the API received
+            them.
+        scores: The artifact's score of each row.
+
+    Returns:
+        A new frame with ``ONLINE_COLUMNS``, on a fresh index: the hour is ``step % 24``.
+
+    Raises:
+        ValueError: If ``rows`` and ``scores`` differ in length.
+    """
+    values = np.asarray(scores, dtype=float)
+    if len(values) != len(rows):
+        raise ValueError(f"{len(rows)} rows and {len(values)} scores differ in length")
+    return pd.DataFrame(
+        {
+            "type": rows["type"].astype(str).to_numpy(),
+            "amount": rows["amount"].astype(float).to_numpy(),
+            "oldbalanceOrg": rows["oldbalanceOrg"].astype(float).to_numpy(),
+            "oldbalanceDest": rows["oldbalanceDest"].astype(float).to_numpy(),
+            HOUR_COLUMN: rows["step"].astype(np.int64).to_numpy() % HOURS_PER_DAY,
+            SCORE_COLUMN: values,
+        },
+        columns=list(ONLINE_COLUMNS),
+    )
+
+
+def build_online_report(reference: pd.DataFrame, current: pd.DataFrame) -> Snapshot:
+    """Run the online report: drift of every column, each with the test Evidently picks.
+
+    Evidently's tests are included, because its verdict on each column (drift detected or
+    not) is the status of the test that goes with that column's drift metric.
+
+    Args:
+        reference: ``online_frame`` of a sample of the reference period.
+        current: ``online_frame`` of the requests.
+
+    Returns:
+        The computed snapshot.
+    """
+    definition = DataDefinition(
+        numerical_columns=list(ONLINE_NUMERICAL),
+        categorical_columns=list(ONLINE_CATEGORICAL),
+    )
+    report = Report([DataDriftPreset(columns=list(ONLINE_COLUMNS))], include_tests=True)
+    return report.run(
+        Dataset.from_pandas(current, data_definition=definition),
+        Dataset.from_pandas(reference, data_definition=definition),
+    )
+
+
+def column_drift(snapshot: Snapshot) -> pd.DataFrame:
+    """What Evidently decided on each column: the method it used, its threshold, score and verdict.
+
+    Args:
+        snapshot: From ``build_online_report``, or any report run with its tests.
+
+    Returns:
+        One row per column, indexed by column name: ``method``, ``threshold``, ``score`` and
+        ``drift``, True when Evidently's drift test on that column failed.
+
+    Raises:
+        ValueError: If a column's drift metric does not have exactly one test, or its test
+            ended in a status other than passed or failed, so there is no verdict.
+    """
+    content = snapshot.dict()
+    statuses: dict[str, list[str]] = {}
+    for test in content["tests"]:
+        # TestStatus is a str Enum: equal to its value, while str() gives its qualified name.
+        status = test["status"]
+        statuses.setdefault(test["metric_config"]["metric_id"], []).append(
+            str(getattr(status, "value", status))
+        )
+    rows = []
+    for item in _metrics(snapshot, "ValueDrift"):
+        column = item["config"]["column"]
+        found = statuses.get(item["id"], [])
+        if len(found) != 1:
+            raise ValueError(f"Expected one drift test for {column!r}, found {len(found)}")
+        if found[0] not in (DRIFT_PASSED, DRIFT_FAILED):
+            raise ValueError(f"The drift test for {column!r} ended in {found[0]}: no verdict")
+        rows.append(
+            {
+                "column": column,
+                "method": item["config"]["method"],
+                "threshold": float(item["config"]["threshold"]),
+                "score": float(item["value"]),
+                "drift": found[0] == DRIFT_FAILED,
+            }
+        )
+    return pd.DataFrame(rows).set_index("column")

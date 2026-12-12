@@ -233,6 +233,10 @@ no la reemplaza.
 - **Rechazadas con 422**, porque no existen cuando se decide o no son mediciones: `nameOrig`,
   `nameDest`, `newbalanceOrig`, `newbalanceDest`, `isFlaggedFraud` e `isFraud`. También dan 422
   un campo faltante, un `type` fuera de la lista y un monto negativo, NaN o infinito.
+- **La etiqueta nunca entra por `/predict`:** `isFraud`, y también `is_fraud`, dan 422 ahí. La
+  etiqueta real llega después, si llega, por `POST /feedback`, con el `request_id` que devolvió la
+  predicción. Su contrato es `FeedbackRequest`, en el mismo módulo: `request_id` (UUID, en texto)
+  e `is_fraud` (booleano JSON), sin ningún otro campo (ADR 0014, nota del turno 8B).
 - **El tipo JSON también es contrato** (`strict=True`): un valor de otro tipo da 422 y no se
   convierte. `"step": "450"`, `"step": true`, `"step": 450.0` y `"amount": "100"` se rechazan; un
   entero en un campo `number` (`"amount": 181000`) se acepta.

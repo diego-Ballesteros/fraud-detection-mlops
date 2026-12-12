@@ -21,10 +21,15 @@ A registered version points at the run that logged it. ``log_version_artifacts``
 files to that run, under their own folder, so the version carries its own explanation: the
 interpretability figures of phase 3 travel with version 1. It refuses unless the version was
 registered from the very artifact the files describe, by its sha256.
+
+``promote_version`` marks the version that is deployed: it points the alias ``production`` at
+it and writes the deployment tags, under the same sha256 guard, and reads the version back
+through the alias. It writes only what differs, so a second run changes nothing.
 """
 
 import pickle
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, Final
@@ -70,6 +75,9 @@ ARTIFACT_SHA256_TAG: Final[str] = "artifact_sha256"
 
 INTERPRETABILITY_FOLDER: Final[str] = "interpretability"
 """Folder of the version's run where its interpretability figures and tables go."""
+
+PRODUCTION_ALIAS: Final[str] = "production"
+"""The registry alias of the version the API serves (ROADMAP, section 5.8)."""
 MODEL_INPUT_COLUMNS: Final[tuple[str, ...]] = settings.MODEL_INPUT_COLUMNS
 """Re-exported from ``config``: the raw columns the artifact reads; every other is ignored."""
 
@@ -238,3 +246,107 @@ def log_version_artifacts(
     for name, value in (tags or {}).items():
         client.set_model_version_tag(REGISTERED_MODEL_NAME, version, name, value)
     return str(model_version.run_id)
+
+
+@dataclass(frozen=True)
+class Promotion:
+    """What ``promote_version`` found, wrote and read back.
+
+    Attributes:
+        alias: The alias.
+        alias_before: The version the alias pointed at before, or None if it was not set.
+        alias_written: Whether the alias was written; False when it already pointed there.
+        tags_written: Names of the tags whose value was written; empty when all matched.
+        version: The version read back through the alias.
+        run_id: The run that registered that version.
+        tags: That version's tags, as read back through the alias.
+    """
+
+    alias: str
+    alias_before: str | None
+    alias_written: bool
+    tags_written: tuple[str, ...]
+    version: str
+    run_id: str
+    tags: Mapping[str, str]
+
+
+def promote_version(
+    *,
+    target: TrackingTarget,
+    version: str,
+    artifact_sha256: str,
+    tags: Mapping[str, str],
+    alias: str = PRODUCTION_ALIAS,
+) -> Promotion:
+    """Point an alias at a version, write its tags, and read it back through the alias.
+
+    The sha256 guard runs before any write: a version registered from another artifact is
+    refused. The alias is written before the tags, so a registry that refuses aliases leaves
+    the version as it was. Only what differs is written; a second call writes nothing.
+
+    Args:
+        target: What ``configure_mlflow`` returned; proves MLflow was configured.
+        version: The registered version of ``REGISTERED_MODEL_NAME`` to promote.
+        artifact_sha256: The sha256 of the artifact that version must have been registered
+            from; it must equal the version's ``ARTIFACT_SHA256_TAG``.
+        tags: Tags the version must carry, such as where it is deployed.
+        alias: The alias to point at the version.
+
+    Returns:
+        What was found, what was written, and the version read back through the alias.
+
+    Raises:
+        RuntimeError: If the active tracking URI is not ``target``'s, or the version read back
+            through the alias is not the one promoted, with its sha256 and its tags.
+        ValueError: If the version was registered from another artifact or without the sha256
+            tag.
+        mlflow.exceptions.MlflowException: If the registry refuses a call, such as a registry
+            without aliases refusing the alias; nothing is retried or replaced.
+    """
+    active = redact_uri(mlflow.get_tracking_uri())
+    if active != target.tracking_uri:
+        raise RuntimeError(
+            f"MLflow points at {active}, not at the configured {target.tracking_uri}: "
+            "call configure_mlflow before promoting"
+        )
+    client = mlflow.MlflowClient()
+    model_version = client.get_model_version(REGISTERED_MODEL_NAME, version)
+    registered = model_version.tags.get(ARTIFACT_SHA256_TAG)
+    if registered != artifact_sha256:
+        raise ValueError(
+            f"Version {version} was registered from artifact {registered}, "
+            f"not from {artifact_sha256}: promoting it would deploy another model"
+        )
+    aliases = client.get_registered_model(REGISTERED_MODEL_NAME).aliases or {}
+    before = aliases.get(alias)
+    alias_before = None if before is None else str(before)
+    alias_written = alias_before != version
+    if alias_written:
+        client.set_registered_model_alias(REGISTERED_MODEL_NAME, alias, version)
+    changed = tuple(name for name, value in tags.items() if model_version.tags.get(name) != value)
+    for name in changed:
+        client.set_model_version_tag(REGISTERED_MODEL_NAME, version, name, tags[name])
+
+    back = client.get_model_version_by_alias(REGISTERED_MODEL_NAME, alias)
+    back_tags = dict(back.tags)
+    wrong = [name for name, value in tags.items() if back_tags.get(name) != value]
+    if (
+        str(back.version) != version
+        or back_tags.get(ARTIFACT_SHA256_TAG) != artifact_sha256
+        or wrong
+    ):
+        raise RuntimeError(
+            f"Alias {alias!r} reads back version {back.version} with sha256 "
+            f"{back_tags.get(ARTIFACT_SHA256_TAG)} and wrong tags {wrong}, not version "
+            f"{version} with {artifact_sha256} and the requested tags"
+        )
+    return Promotion(
+        alias=alias,
+        alias_before=alias_before,
+        alias_written=alias_written,
+        tags_written=changed,
+        version=str(back.version),
+        run_id=str(back.run_id),
+        tags=MappingProxyType(back_tags),
+    )

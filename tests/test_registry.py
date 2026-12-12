@@ -18,10 +18,12 @@ from fraud_detection.models.registry import (
     CHOSEN_PARAMS,
     INTERPRETABILITY_FOLDER,
     MODEL_INPUT_COLUMNS,
+    PRODUCTION_ALIAS,
     REGISTERED_MODEL_NAME,
     build_chosen_pipeline,
     load_pipeline,
     log_version_artifacts,
+    promote_version,
     register_pipeline,
     save_pipeline,
 )
@@ -203,3 +205,66 @@ def test_attaching_refuses_before_uploading_anything(
             artifact_sha256="abc123",
         )
     assert mlflow.MlflowClient().list_artifacts(run_id, INTERPRETABILITY_FOLDER) == []
+
+
+DEPLOYMENT = {"deployment.platform": "somewhere", "deployment.url": "https://example.test"}
+
+
+def test_promotion_points_the_alias_writes_the_tags_and_is_idempotent(
+    fitted: Pipeline, store: TrackingTarget
+) -> None:
+    run_id, version = _registered(fitted, store, "abc123")
+    first = promote_version(
+        target=store, version=version, artifact_sha256="abc123", tags=DEPLOYMENT
+    )
+    assert (first.alias, first.alias_before, first.alias_written) == (
+        PRODUCTION_ALIAS,
+        None,
+        True,
+    )
+    assert first.tags_written == tuple(DEPLOYMENT)
+    assert (first.version, first.run_id) == (version, run_id)
+    assert {name: first.tags[name] for name in DEPLOYMENT} == DEPLOYMENT
+    assert first.tags[ARTIFACT_SHA256_TAG] == "abc123"
+    client = mlflow.MlflowClient()
+    by_alias = client.get_model_version_by_alias(REGISTERED_MODEL_NAME, PRODUCTION_ALIAS)
+    assert str(by_alias.version) == version  # the store returns an int
+    # A second run finds everything in place and writes nothing.
+    second = promote_version(
+        target=store, version=version, artifact_sha256="abc123", tags=DEPLOYMENT
+    )
+    assert (second.alias_before, second.alias_written, second.tags_written) == (
+        version,
+        False,
+        (),
+    )
+    # A tag changed by hand is the only thing written back.
+    client.set_model_version_tag(REGISTERED_MODEL_NAME, version, "deployment.url", "stale")
+    third = promote_version(
+        target=store, version=version, artifact_sha256="abc123", tags=DEPLOYMENT
+    )
+    assert (third.alias_written, third.tags_written) == (False, ("deployment.url",))
+    assert third.tags["deployment.url"] == DEPLOYMENT["deployment.url"]
+
+
+def test_promotion_refuses_a_version_of_another_artifact_before_writing(
+    fitted: Pipeline, store: TrackingTarget
+) -> None:
+    _, version = _registered(fitted, store, "abc123")
+    with pytest.raises(ValueError, match="another model"):
+        promote_version(target=store, version=version, artifact_sha256="def456", tags=DEPLOYMENT)
+    client = mlflow.MlflowClient()
+    assert client.get_registered_model(REGISTERED_MODEL_NAME).aliases == {}
+    assert "deployment.url" not in client.get_model_version(REGISTERED_MODEL_NAME, version).tags
+
+
+def test_promotion_refuses_a_target_mlflow_is_not_pointing_at(
+    fitted: Pipeline, store: TrackingTarget
+) -> None:
+    _, version = _registered(fitted, store, "abc123")
+    elsewhere = TrackingTarget("sqlite:///elsewhere.db", "e", "1", local=False)
+    with pytest.raises(RuntimeError, match="configure_mlflow"):
+        promote_version(
+            target=elsewhere, version=version, artifact_sha256="abc123", tags=DEPLOYMENT
+        )
+    assert mlflow.MlflowClient().get_registered_model(REGISTERED_MODEL_NAME).aliases == {}

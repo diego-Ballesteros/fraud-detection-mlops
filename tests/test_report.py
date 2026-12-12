@@ -12,14 +12,23 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 import pytest
+from evidently import DataDefinition, Dataset, Report
 from evidently.core.report import Snapshot
+from evidently.presets import DataDriftPreset
 
 from fraud_detection.monitoring.drift import reference_profiles
 from fraud_detection.monitoring.performance import confusion
 from fraud_detection.monitoring.report import (
+    HOUR_COLUMN,
+    ONLINE_CATEGORICAL,
+    ONLINE_COLUMNS,
+    ONLINE_NUMERICAL,
+    build_online_report,
     build_report,
     classification_values,
+    column_drift,
     drift_values,
+    online_frame,
     report_frame,
     save_report,
 )
@@ -107,3 +116,98 @@ def test_the_report_is_written_as_html(snapshot: Snapshot, tmp_path: Path) -> No
     size = save_report(snapshot, path)
     assert size == path.stat().st_size > 0
     assert path.read_text(encoding="utf-8").lstrip().lower().startswith("<!doctype html")
+
+
+# --- The online report ------------------------------------------------------------------
+
+
+def _requests(rng: np.random.Generator, size: int, amount_factor: float = 1.0) -> pd.DataFrame:
+    """Raw request fields with the shape of the API's input, and a score."""
+    rows = pd.DataFrame(
+        {
+            "step": rng.integers(1, 744, size),
+            "type": rng.choice(["CASH_IN", "CASH_OUT", "PAYMENT", "TRANSFER", "DEBIT"], size),
+            "amount": rng.exponential(150_000, size) * amount_factor,
+            "oldbalanceOrg": rng.exponential(800_000, size),
+            "oldbalanceDest": rng.exponential(1_000_000, size),
+        }
+    )
+    return online_frame(rows, rng.beta(0.5, 20, size))
+
+
+@pytest.fixture(scope="module")
+def online_frames() -> dict[str, pd.DataFrame]:
+    rng = np.random.default_rng(7)
+    return {
+        "reference": _requests(rng, 3_000),
+        "same": _requests(rng, 1_500),
+        "shifted": _requests(rng, 1_500, amount_factor=10.0),
+        "small_reference": _requests(rng, 800),
+    }
+
+
+def test_online_frame_declares_the_six_columns_and_the_hour_by_hand() -> None:
+    rows = pd.DataFrame(
+        {
+            "step": [1, 401, 424, 743],
+            "type": ["PAYMENT", "TRANSFER", "CASH_OUT", "DEBIT"],
+            "amount": [1.0, 2.0, 3.0, 4.0],
+            "oldbalanceOrg": [5.0, 6.0, 7.0, 8.0],
+            "oldbalanceDest": [0.0, 0.0, 1.0, 1.0],
+        },
+        index=[10, 11, 12, 13],
+    )
+    frame = online_frame(rows, np.array([0.1, 0.2, 0.3, 0.4]))
+    assert tuple(frame.columns) == ONLINE_COLUMNS
+    assert set(ONLINE_NUMERICAL) | set(ONLINE_CATEGORICAL) == set(ONLINE_COLUMNS)
+    assert not set(ONLINE_NUMERICAL) & set(ONLINE_CATEGORICAL)
+    # 1 % 24 = 1; 401 = 16 * 24 + 17; 424 = 17 * 24 + 16; 743 = 30 * 24 + 23.
+    assert frame[HOUR_COLUMN].tolist() == [1, 17, 16, 23]
+    assert frame["score"].tolist() == [0.1, 0.2, 0.3, 0.4]
+    assert frame.index.tolist() == [0, 1, 2, 3]
+    with pytest.raises(ValueError, match="differ in length"):
+        online_frame(rows, np.array([0.1]))
+
+
+def test_the_online_report_finds_no_drift_between_samples_of_one_distribution(
+    online_frames: dict[str, pd.DataFrame],
+) -> None:
+    verdicts = column_drift(build_online_report(online_frames["reference"], online_frames["same"]))
+    assert tuple(verdicts.index) == ONLINE_COLUMNS
+    assert not verdicts["drift"].any(), verdicts
+
+
+def test_the_online_report_finds_amount_times_ten_and_only_that(
+    online_frames: dict[str, pd.DataFrame],
+) -> None:
+    verdicts = column_drift(
+        build_online_report(online_frames["reference"], online_frames["shifted"])
+    )
+    assert verdicts.index[verdicts["drift"]].tolist() == ["amount"]
+
+
+def test_evidently_picks_the_test_by_the_size_of_the_reference(
+    online_frames: dict[str, pd.DataFrame],
+) -> None:
+    large = column_drift(build_online_report(online_frames["reference"], online_frames["same"]))
+    small = column_drift(
+        build_online_report(online_frames["small_reference"], online_frames["same"])
+    )
+    for name in ONLINE_NUMERICAL:
+        assert large.loc[name, "method"] == "Wasserstein distance (normed)", name
+        assert small.loc[name, "method"] == "K-S p_value", name
+    for name in ONLINE_CATEGORICAL:
+        assert large.loc[name, "method"] == "Jensen-Shannon distance", name
+        assert small.loc[name, "method"] == "chi-square p_value", name
+
+
+def test_column_drift_needs_the_report_s_tests(online_frames: dict[str, pd.DataFrame]) -> None:
+    definition = DataDefinition(
+        numerical_columns=list(ONLINE_NUMERICAL), categorical_columns=list(ONLINE_CATEGORICAL)
+    )
+    without_tests = Report([DataDriftPreset(columns=list(ONLINE_COLUMNS))]).run(
+        Dataset.from_pandas(online_frames["same"], data_definition=definition),
+        Dataset.from_pandas(online_frames["reference"], data_definition=definition),
+    )
+    with pytest.raises(ValueError, match="Expected one drift test"):
+        column_drift(without_tests)
