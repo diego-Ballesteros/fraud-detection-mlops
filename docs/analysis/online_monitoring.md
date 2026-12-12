@@ -324,7 +324,8 @@ filas crudas) que por la del Curso III. Se compararon los conteos, no las decisi
 EVAL-011 no versiona sus puntajes. La dispersión por ventana, 0,9978 ± 0,0025 de recall, está en
 EVAL-011; el batch reporta el agregado.
 
-**Costo** (medido en la máquina de desarrollo, no es un costo de referencia): 0,24 s de carga,
-0,77 s de puntuación de las 575.590 filas, 2,38 s de escritura del CSV de 41,5 MB; 3,4 s en total.
-Puntuar una fila dentro de un lote cuesta unos 1,3 µs; una petición a la API, 11,7 ms de punta a
+**Costo** (medido en la máquina de desarrollo, no es un costo de referencia; la fuente es
+`reports/deliverables/batch_summary.json`, campo `seconds`): 0,24 s de carga, 0,96 s de
+puntuación de las 575.590 filas, 2,50 s de escritura del CSV de 41,5 MB; 3,71 s en total.
+Puntuar una fila dentro de un lote cuesta unos 1,7 µs; una petición a la API, 11,7 ms de punta a
 punta (p50 del cliente en A). Casi todo el costo en línea está fuera de la puntuación de la fila.

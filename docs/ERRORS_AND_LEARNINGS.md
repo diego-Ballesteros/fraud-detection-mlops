@@ -1060,3 +1060,75 @@ correlativo.
   distintos.
 - **Referencias:** `monitoring/grafana/dashboards/fraud-api.json` (paneles *Recall en línea* y
   *Precisión en línea*), ERR-032.
+
+### ERR-035 · `uv run` fallaba después de mover el README · 2026-12-12
+
+- **Síntoma:** en el turno de cierre, después de `git mv README.md docs/README_CURSO_III.md` y de
+  subir la versión de `pyproject.toml` a `2.0.0`, cualquier `uv run` terminaba con
+  `OSError: Readme file does not exist: README.md`, antes de correr el comando.
+- **Mecanismo:** el paquete se instala en modo editable, y `pyproject.toml` declara
+  `readme = "README.md"`. Al cambiar la versión, uv reconstruye el editable, y hatchling, el backend
+  de build, valida que el archivo del campo `readme` exista. Ya no existía: el README se movió
+  antes de escribir el nuevo. Con la versión sin cambiar, uv no reconstruía y el error no
+  aparecía. El `Dockerfile` copia `README.md` por la misma razón.
+- **Cómo se detectó:** el primer `uv run` después de los dos cambios.
+- **Corrección:** ninguna en el código. El orden: el README nuevo se escribe antes del primer
+  `uv run` o `uv sync`; mientras tanto se usa el intérprete del entorno directamente. Con el README
+  nuevo, `uv sync` reinstaló `fraud-detection-mlops==2.0.0`, y `/info` reporta `2.0.0`.
+- **Defensa:** nivel 1: hatchling lo impide, y el CI construye el paquete en cada PR. El error no
+  puede llegar a `main`; solo interrumpe un trabajo local a medio hacer.
+- **Aprendizaje:** el README es una entrada del build, no solo documentación. Moverlo y
+  reemplazarlo es una operación en dos pasos que deja el paquete sin construir entre uno y otro.
+- **Referencias:** `pyproject.toml` (`readme`), `Dockerfile`.
+
+### ERR-036 · El test del diccionario del README fallaba en los pisos sin que nada difiriera · 2026-12-12
+
+- **Síntoma:** en la verificación en los pisos de la fase 9, 4 de los 13 tests de
+  `tests/test_readme_dictionary.py` fallaban con `README '≥ 0, finito', contract '≥ 0.0, finito'`
+  para `amount`, `oldbalanceOrg` y `oldbalanceDest`. Con el lock pasaban los 13.
+- **Mecanismo:** el test lee la restricción del esquema JSON que pydantic genera para el contrato.
+  Para el mismo `Field(ge=0)` en un campo `float`, pydantic 2.9.0, el piso, escribe
+  `"minimum": 0.0`, y pydantic 2.14.1, el del lock, escribe `"minimum": 0`. El test formateaba ese
+  número tal cual, así que comparaba su grafía, no su valor: la tabla y el contrato coincidían, y
+  el test decía que no.
+- **Cómo se detectó:** corriendo la suite en los pisos (tarea 4 del turno), que es justamente lo
+  que la verificación en los pisos existe para encontrar.
+- **Corrección:** el test escribe un mínimo entero como entero (`0.0` y `0` dan `≥ 0`), y deja un
+  mínimo fraccionario como está. El modelo sintético del test ganó un campo con `ge=0.5`, como
+  control de que la normalización no borra un mínimo real. En los pisos: 451 pasan y 1 falla, la
+  de ERR-037.
+- **Defensa:** nivel 2: el test sintético fija las dos grafías. La clase general, comparar la
+  salida textual de una dependencia, la encuentra solo la verificación en los pisos (nivel 3: es
+  un procedimiento manual de `docs/DEPENDENCIES.md`).
+- **Aprendizaje:** un instrumento que lee el texto que produce una dependencia hereda las
+  variaciones de ese texto entre versiones. Se compara el valor, no la grafía, y se prueba en el
+  piso antes de confiar en él.
+- **Referencias:** `tests/test_readme_dictionary.py` (`_restriction`), `docs/DEPENDENCIES.md`,
+  sección *Última verificación en los pisos*.
+
+### ERR-037 · En el piso de lightgbm, la app carga matplotlib · 2026-12-12
+
+- **Síntoma:** en la verificación en los pisos de la fase 9,
+  `tests/test_serving_artifact.py::test_the_app_imports_and_loads_without_the_ml_group` falla con
+  `assert ['matplotlib'] == []`: después de construir la app y cargar el modelo, `matplotlib` está
+  en `sys.modules`. Con el lock pasa.
+- **Mecanismo:** lightgbm 4.1.0, el piso, ejecuta `import matplotlib` al importarse, dentro de un
+  `try` que fija `MATPLOTLIB_INSTALLED` (`lightgbm/compat.py`, línea 41). La traza de la primera
+  importación lo muestra: `serving/artifact.py:91`, la deserialización del `.pkl`, importa
+  lightgbm, y `lightgbm/__init__.py` → `basic.py` → `compat.py` importa matplotlib. En el entorno de
+  los pisos matplotlib está instalado, porque lo trae el grupo `ml`, así que la importación
+  funciona. lightgbm 4.7.0, el del lock, solo lo importa dentro de las funciones de
+  `plotting.py`, y en el mismo sondeo matplotlib no se carga. **No afecta a la imagen:** instala
+  solo la base y el grupo `api`, sin matplotlib, así que la importación de `compat.py` falla y
+  lightgbm sigue; el CD verifica en cada corrida que `import matplotlib` falla dentro de ella.
+- **Cómo se detectó:** corriendo la suite en los pisos por primera vez desde que existe
+  `serving/`. La verificación del 2026-12-08 fue parcial y no corrió la suite.
+- **Corrección:** ninguna en este turno: **queda abierto**. El prompt de la fase 9 pide documentar las fallas en los
+  pisos sin corregirlas, y hay dos caminos: subir el piso de lightgbm hasta una versión que no
+  importe matplotlib al cargarse, o que el test excluya lo que lightgbm importa cuando matplotlib
+  está instalado. Es una decisión del Arquitecto.
+- **Defensa:** ninguna todavía. Mientras tanto, la verificación en los pisos de
+  `docs/DEPENDENCIES.md` tiene esta falla conocida.
+- **Aprendizaje:** un piso declarado sin la suite corrida en él es una afirmación, no una
+  medición: la falla existía desde la fase 6 y nadie la había visto.
+- **Referencias:** `tests/test_serving_artifact.py`, `docs/DEPENDENCIES.md`, ADR 0015.

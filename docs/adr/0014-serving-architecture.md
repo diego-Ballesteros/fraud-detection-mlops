@@ -187,7 +187,8 @@ contexto, con `IMAGE_TAG=ci`, y cada verificación hace fallar el job. La memori
 (2026-12-09), porque el ~700 MB del hito es aproximado y la imagen ya está en el borde, y un
 umbral ahí sería ruido o un rojo inmediato. Se descartaron un umbral en los dos y ninguno. La
 lógica vive en `.github/scripts/container_checks.sh`, un paso del workflow por verificación.
-**Sus cifras en Linux, pendientes del log** de la primera corrida del CI.
+**Sus cifras en Linux, pendientes del log** de la primera corrida del CI. Cerrado en la nota de
+estado del turno 9B, al final.
 
 **Nota de estado (2026-12-09, turno 7A): OpenMP a la CPU de Render, y el hito 6.**
 
@@ -331,3 +332,22 @@ log (ADR 0018). La decisión no cambia.
 - **Una sola instancia.** La memoria vive en el proceso: con más de un worker o más de una
   instancia, una etiqueta podría llegar a un proceso que no emitió su `request_id` y recibir 404.
   Hoy la imagen corre un proceso, en compose y en Render.
+
+**Nota de estado (2026-12-12, turno 9B): las cifras en Linux, del CD.** Cierra el "pendientes del
+log" del turno 6D. Las da el job `image` de la corrida del CD del commit `f28328f`, el merge de
+`develop` a `main` del PR #22 ([la corrida](https://github.com/diego-Ballesteros/fraud-detection-mlops/actions/runs/48931715602)). Ese job corre el mismo
+`container_checks.sh` que el job `container` del CI, con los valores del CD, en el runner de
+GitHub y sin límite de CPU:
+
+| Medición en Linux | Resultado |
+|---|---|
+| Tamaño de la imagen | 715,4 MB sin comprimir y 213,6 MB comprimida: el mismo tamaño sin comprimir que en Docker Desktop (turno 6D) |
+| Build | 32,9 s |
+| Del `docker run` al primer 200 de `/health` | 1,8 s, sin límite de CPU; a 0,1 de CPU, la cifra es la de la nota del turno 7A |
+| RSS del proceso (`VmRSS` del PID 1) | 217,6 MiB en reposo y 220,6 MiB tras 200 predicciones, las 200 con 200; bajo los 512 MiB en los dos momentos |
+| Verificaciones | 20 de 20, incluido el control negativo: con un commit falso, el smoke sale con 1 |
+
+La imagen que midió es la que publicó: `sha-f28328f` y `latest`, con el digest
+`sha256:5528dc898d19e8c928c684e499415818a55fa2a45c3a5db8f098095ebaf52bf8`. El despliegue de esa
+imagen en Render (43,3 s del deploy hook a que `/info` reportara el commit, y el smoke test contra
+la URL pública en verde) está en la nota del turno 9B de ADR 0017.

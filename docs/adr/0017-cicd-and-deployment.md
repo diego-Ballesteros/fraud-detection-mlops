@@ -176,7 +176,24 @@ Elegidos por el Ejecutor al construir, **para revisión del Arquitecto**; ningun
   vence el límite con uno falso. `render_deploy.sh trigger` contra un hook de prueba en loopback:
   el `imgURL` llega decodificado igual a la imagen, y la URL del hook no aparece en la salida.
 
-Queda para la primera corrida en `main`: el login y el push a Docker Hub, la respuesta real del
-deploy hook (un `imgURL` que no coincida con la imagen del servicio da 400), el tiempo real hasta
-que Render sirve el commit, el smoke test contra la URL pública, `queue: max` en GitHub y la
-evaluación de los `if` de la regla de publicación por GitHub, que en local no se puede correr.
+Queda para la primera corrida en `main` (cerrado en la nota de estado del turno 9B, abajo): el
+login y el push a Docker Hub, la respuesta real del deploy hook (un `imgURL` que no coincida con
+la imagen del servicio da 400), el tiempo real hasta que Render sirve el commit, el smoke test
+contra la URL pública, `queue: max` en GitHub y la evaluación de los `if` de la regla de
+publicación por GitHub, que en local no se puede correr.
+
+## Nota de estado (2026-12-12, turno 9B): la corrida en `main`, validada
+
+Cierra lo que el turno 7A dejó para la primera corrida en `main`. La primera fue la del commit
+`858d660` (PR #20), que Render servía en la verificación del turno 8A (ADR 0018). Las cifras de
+aquí son las de la corrida del commit `f28328f`, el merge de `develop` a `main` del PR #22:
+[la corrida del CD](https://github.com/diego-Ballesteros/fraud-detection-mlops/actions/runs/48931715602).
+
+| Lo pendiente | Lo que pasó |
+|---|---|
+| El login y el push a Docker Hub | Publicados `sha-f28328f` y `latest`, con el mismo digest, `sha256:5528dc898d19e8c928c684e499415818a55fa2a45c3a5db8f098095ebaf52bf8`. Antes, el job `image` verificó esa imagen: 20 de 20 verificaciones, 715,4 MB sin comprimir y 213,6 MB comprimida, build de 32,9 s, 1,8 s hasta el primer 200 de `/health` y un RSS de 217,6 y 220,6 MiB (ADR 0014, nota del turno 9B) |
+| La respuesta real del deploy hook | HTTP 200, con el id del deploy: Render aceptó el `imgURL`. El 400 de un `imgURL` que no coincide con la imagen del servicio no se ejerció |
+| El tiempo real hasta que Render sirve el commit | **43,3 s** del deploy hook a que `/info` reportara `git_sha` `f28328f`, contra un límite de 600 s |
+| El smoke test contra la URL pública | En verde contra `https://fraud-detection-api-tv2r.onrender.com`, con `git_sha` `f28328f` |
+| La regla de publicación, evaluada por GitHub | En `main`, `publish=true`: la imagen se publicó y el job `deploy` corrió. La rama del tag (`refs/tags/v*`) se ejerce con el tag `v2.0.0` |
+| `queue: max` en GitHub | GitHub aceptó el workflow y lo corrió. El encolado de dos corridas a la vez no se observó |
