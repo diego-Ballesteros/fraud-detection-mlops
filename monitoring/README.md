@@ -15,7 +15,7 @@ monitoring/
 │   │   ├── datasources/prometheus.yml   ← el datasource, con uid fijo "fraud-prometheus"
 │   │   └── dashboards/fraud-api.yml     ← el proveedor que carga grafana/dashboards/
 │   └── dashboards/fraud-api.json        ← el dashboard, con uid fijo "fraud-detection-api"
-└── evidence/                      ← las capturas (turno 8D)
+└── evidence/                      ← las capturas (turno 8D): lista al final
 ```
 
 ## Cómo levantar el stack
@@ -162,19 +162,121 @@ Qué tiene que mostrar el resumen:
 Contra Render, el script se niega a pasar de 2 predicciones por segundo
 (`--url https://fraud-detection-api-tv2r.onrender.com --rps 2`).
 
-## La evidencia (turno 8D)
+## Los reportes de Evidently en línea (turno 8C)
 
-Las capturas van a `evidence/`, con el stack levantado y el simulador del turno 8B
-(`scripts/simulate_traffic.py`) mandando filas de producción a `http://localhost:8000`:
+`scripts/run_online_drift_report.py` compara las peticiones de una simulación con una muestra del
+periodo de referencia y escribe un HTML de Evidently con `DataDriftPreset`. Corre con el entorno del
+proyecto y necesita el parquet de referencia y un log de `reports/simulation/`, que no se versionan:
 
-| Archivo | Qué captura | Cómo |
+```bash
+# A: tráfico real.
+uv run python scripts/run_online_drift_report.py --log reports/simulation/sim_20261212T013937Z.parquet
+# B: solo la mitad desplazada, el control positivo.
+uv run python scripts/run_online_drift_report.py --log reports/simulation/sim_20261212T020531Z.parquet --shifted-only
+```
+
+- **Referencia:** 100.000 filas del periodo de referencia (`step ≤ 400`), sorteadas con
+  `settings.RANDOM_STATE`, puntuadas con el mismo artefacto que carga la API. Su score es in-sample,
+  porque esas filas estuvieron en el entrenamiento: contexto, no baseline.
+- **Actual:** las filas del log que la API respondió, con los campos tal como se enviaron y el score
+  que devolvió la API. Nada se vuelve a puntuar.
+- **Columnas y su tipo, declarado:** `amount`, `oldbalanceOrg`, `oldbalanceDest` y `score`,
+  numéricas; `type` y `hour` (`step % 24`), categóricas. El test lo elige Evidently, sin imponerlo:
+  con más de 1.000 filas de referencia, distancia de Wasserstein normalizada para las numéricas y de
+  Jensen-Shannon para las categóricas, umbral 0,1. El script imprime el test de cada columna, su
+  distancia y si hay drift.
+- **Con `--shifted-only`** el script exige drift en `amount` y sale con 1 si no lo encuentra.
+
+| Reporte | Log | Columnas con drift |
 |---|---|---|
-| `prometheus_requests.png` | La consulta `prediction_requests_total` en Prometheus, con `job="fastapi"` en el resultado | http://localhost:9090, *Query*, pestaña *Table* |
-| `prometheus_drift.png` | La consulta `prediction_drift_total`, igual | Ídem |
-| `grafana_traffic.png` | El dashboard con tráfico real de producción: la fila Lab 10 y el drift observado plano cerca del esperado | http://localhost:3000, rango que cubra la simulación |
-| `grafana_positive_control.png` | El dashboard con el control positivo (`--shift amount=10` desde la mitad): el drift observado salta sobre el esperado. Declarado como sintético | Ídem, después de la corrida con `--shift` |
-| `prometheus_render.png` | Opcional: el target `fastapi-render` en *up* | Con `PROMETHEUS_CONFIG=prometheus.render.yml`, y apagarlo enseguida |
-| `evidently_online_drift.png` | El reporte de drift en línea de Evidently (turno 8C) | `reports/deliverables/online_drift_report.html` en el navegador |
+| [`online_drift_report.html`](../reports/deliverables/online_drift_report.html) (3,99 MB) | A, las 3.000 filas | `hour` y `score` |
+| [`online_drift_report_shift.html`](../reports/deliverables/online_drift_report_shift.html) (3,99 MB) | B, las 1.500 filas desplazadas | `amount`, `hour` y `score` |
 
-Cada captura muestra el rango de tiempo y el job. Si una captura cambia, el archivo se reemplaza
-con el mismo nombre.
+Por qué driftea cada una, y por qué ni la hora ni el score de A son un problema del modelo, está en
+[`docs/analysis/online_monitoring.md`](../docs/analysis/online_monitoring.md), sección 1.2. Cada HTML
+pesa casi 4 MB, casi todo el JavaScript embebido de Evidently, y tiene su propia excepción, por nombre
+exacto, en el hook `check-added-large-files` de `.pre-commit-config.yaml`.
+
+## El despliegue batch
+
+`scripts/batch_predict.py` puntúa por lotes un periodo completo con el artefacto y el umbral de la
+API, sin pasar por HTTP:
+
+```bash
+uv run python scripts/batch_predict.py
+# Otro archivo, otro destino u otro tamaño de lote:
+uv run python scripts/batch_predict.py --input <parquet> --output <csv> --summary <json> --batch-size 50000
+```
+
+- **Entrada:** por defecto `data/processed/production.parquet`, leído con el loader del proyecto y
+  sus tipos declarados. Solo los cinco campos del contrato llegan al artefacto; `isFraud` se lee
+  después, para evaluar. El loader exige el esquema declarado, que incluye `isFraud`: un archivo sin
+  etiquetas no está soportado.
+- **Salida:** `reports/batch/production_predictions.csv` (no se versiona; 41,5 MB), una línea por
+  fila con `source_row` (su posición en el parquet, el mismo identificador que usa el log del
+  simulador), los cinco campos, `score` e `is_fraud`; y
+  [`reports/deliverables/batch_summary.json`](../reports/deliverables/batch_summary.json), que sí se
+  versiona: filas, lotes, tiempos, alertas, y recall y precisión al umbral, con la regla
+  `SignatureRule` al lado como baseline.
+- **Sobre producción reproduce EVAL-011 exacto:** 3.727 de 3.736 fraudes y un falso positivo, con el
+  mismo artefacto, el mismo umbral y las mismas filas
+  ([`docs/analysis/online_monitoring.md`](../docs/analysis/online_monitoring.md), sección 6).
+
+### Como job programado
+
+No está implementado: los datos no están en el repositorio, así que el job tiene que correr donde
+estén. Dos formas, las dos con el mismo comando:
+
+**cron**, en una máquina con el repositorio clonado, `uv` instalado y el parquet del periodo en
+`data/processed/` (todos los días a las 02:00):
+
+```cron
+0 2 * * * cd /ruta/al/fraud-detection-mlops && uv run python scripts/batch_predict.py >> reports/batch/cron.log 2>&1
+```
+
+**GitHub Actions** con `schedule`, en un runner que pueda leer los datos: uno *self-hosted* con el
+parquet en disco, o uno de GitHub con un paso previo que lo descargue de un almacenamiento externo
+con credenciales en *secrets*. Los CSV salen como artefacto de la corrida, no como commit. Las
+versiones de `checkout` y `setup-uv` son las de `ci.yml`:
+
+```yaml
+on:
+  schedule:
+    - cron: "0 7 * * *"   # en UTC: las 02:00 en UTC−5
+  workflow_dispatch:
+jobs:
+  batch:
+    runs-on: self-hosted
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.11"
+      - run: uv sync --locked
+      - run: uv run python scripts/batch_predict.py --input /datos/production.parquet
+      - uses: actions/upload-artifact@<versión>   # sin verificar: se fija al implementarlo
+        with:
+          name: batch-predictions
+          path: |
+            reports/batch/production_predictions.csv
+            reports/deliverables/batch_summary.json
+```
+
+## La evidencia (turnos 8D y 8C)
+
+Las capturas están en `evidence/`, tomadas con el stack levantado y las dos simulaciones de evidencia
+(A y B, arriba) contra `http://localhost:8000`. La lectura de cada una, con las cifras de los logs, está
+en [`docs/analysis/online_monitoring.md`](../docs/analysis/online_monitoring.md).
+
+| Archivo | Qué muestra |
+|---|---|
+| `grafana_traffic.png` | Corrida A, filas Lab 10 y Modelo: los gauges en 3.000 peticiones y 9 marcas de drift; el drift observado plano en 0,30% junto a la esperada, 0,2827%; la tasa de alertas en 0,87%, y su subida al final, que es la ventana de 5 minutos quedándose con la cola de la corrida; la distribución del score, con las 2.974 legítimas debajo de 0,05 y los 26 fraudes encima de 0,999 |
+| `grafana_application.png` | Corrida A, filas Modelo (recall y precisión en línea, 100% de 26) y Aplicación: el pico de 50 peticiones por segundo, la latencia p50 y p95 por ruta, ningún error 4xx ni 5xx y el RSS en unos 200 MiB, lejos de la línea de 512 MiB |
+| `grafana_positive_control.png` | Corrida B (`amount` ×10 desde la mitad, **un desplazamiento sintético**): los gauges en 6.000 y 48, acumulados desde el arranque de la API; el drift observado que sube a 1,3% y llega a 3%, contra la esperada de 0,2827%; la tasa de alertas que baja |
+| `grafana_positive_control_quality.png` | Corrida B: recall en línea 34,6% de 26 fraudes y precisión 75,0% de 12 alertas, con la fila Aplicación sin errores. La caída es efecto del desplazamiento, que rompe la firma `amount == oldbalanceOrg`, no degradación del modelo |
+| `prometheus_requests.png` | La consulta del enunciado `prediction_requests_total`, con `job="fastapi"` e `instance="api:8000"`: 6.000, después de las dos corridas |
+| `prometheus_drift.png` | La consulta `prediction_drift_total`, igual: 48 = 9 de A + 39 de B |
+
+La evidencia de Evidently son los dos HTML de `reports/deliverables/`, no una captura. El job de
+Render (`prometheus_render.png`, opcional en el plan) no se capturó. Si una captura cambia, el
+archivo se reemplaza con el mismo nombre.

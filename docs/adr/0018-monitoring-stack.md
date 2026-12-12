@@ -1,6 +1,6 @@
 # ADR 0018 — El stack de monitoreo
 
-- **Estado:** aceptado. Parcial: el turno 8C lo completa con Evidently.
+- **Estado:** aceptado. Completo desde el turno 8C, con Evidently (nota al final); hasta entonces, parcial.
 - **Fecha:** 2026-12-09
 - **Origen:** decisión del Arquitecto en el prompt del turno 8A, sobre el diseño de
   `docs/ROADMAP.md`, sección 5.5; el Ejecutor la transcribe. Las versiones salen de aplicar el
@@ -163,3 +163,62 @@ Docker Desktop 4.102.0, motor 29.10.1, Compose v5.8.1, con la imagen construida 
   hacen fallar la verificación. La lista de métricas de proceso se comparó con lo que expone
   `ProcessCollector` en el contenedor de la API, en Linux: las seis, iguales. Ese test se salta en
   Windows, porque el colector lee `/proc`, y corre en el CI.
+
+**Nota de estado (2026-12-11, turno 8C): Evidently en línea y el despliegue batch.** Con esta nota
+el ADR queda completo. Las mediciones y su lectura están en `docs/analysis/online_monitoring.md`;
+cómo correr cada cosa, en `monitoring/README.md`.
+
+- **Dos reportes de Evidently en línea**, con `scripts/run_online_drift_report.py`:
+  `reports/deliverables/online_drift_report.html` (la corrida A, tráfico real) y
+  `online_drift_report_shift.html` (solo la mitad desplazada de la corrida B, el control positivo).
+  La actual son las filas que la API respondió, con los campos tal como se enviaron y el score que
+  devolvió; la referencia, una muestra del periodo de referencia puntuada con el artefacto que carga
+  la API (`serving.artifact`, sha256 verificado), in-sample. La lógica vive en `monitoring/report.py`
+  (`online_frame`, `build_online_report`, `column_drift`), junto al reporte de la fase 4.
+- **Tipos declarados, test elegido por Evidently**, como pidió el prompt: `amount`,
+  `oldbalanceOrg`, `oldbalanceDest` y `score` numéricas; `type` y `hour` (`step % 24`) categóricas.
+  En 0.7.23 Evidently elige por el tamaño de la referencia (leído en `_get_default_stattest`): con
+  más de 1.000 filas, Wasserstein normalizada por la desviación estándar de la referencia y
+  Jensen-Shannon, umbral 0,1; con 1.000 o menos, KS y chi-cuadrado. Un test lo fija con las dos
+  referencias. Su veredicto por columna es el estado del test que Evidently asocia a cada métrica de
+  drift, así que el reporte corre con `include_tests=True`, y el HTML muestra también esos tests.
+- **El control positivo se exige, no se mira.** Con `--shifted-only`, el script sale con 1 si
+  `amount` no tiene drift. En los tests, una muestra con `amount` ×10 da drift solo en `amount`, y dos
+  muestras de una misma distribución no dan drift en ninguna columna; con cinco semillas, la
+  distancia más alta del control negativo es 0,068 y la de `amount` ×10 va de 8,8 a 9,7.
+- **Resultado:** A, drift en `hour` (Jensen-Shannon 0,199) y `score` (0,272); B desplazada, en
+  `amount` (2,747), `hour` y `score`. Para leerlos, el script repite la comparación sobre las filas
+  legítimas solas: la hora sigue (0,200) y el score de A no (0,018), así que el drift del score es la
+  mezcla de clases. Los HTML pesan 3.985.162 y 3.985.756 bytes, y tienen su excepción, por nombre
+  exacto, en `check-added-large-files`. Evidently los escribe con tres líneas en blanco con sangría,
+  16 bytes por archivo, que el hook `trailing-whitespace` recorta: un HTML regenerado falla ese hook
+  una vez, y queda bien al volver a agregarlo.
+- **El despliegue batch**, con `scripts/batch_predict.py`: producción entera en 12 lotes de 50.000
+  filas, con el artefacto y el umbral de la API, un CSV no versionado y un resumen versionado,
+  `reports/deliverables/batch_summary.json`. Reproduce EVAL-011 en conteos enteros: 3.727 de 3.736
+  fraudes, un falso positivo, y la regla con 3.633 y ninguno. Cómo correrlo como job programado
+  (cron o un workflow con `schedule`) está en `monitoring/README.md`, sin implementar, porque los
+  datos no están en el repositorio. Lee con el loader del proyecto, que exige `isFraud`: un archivo
+  sin etiquetas no está soportado.
+- **El alias `production`** quedó en la versión 1 de `fraud-detection-pipeline` en DagsHub, con las
+  etiquetas `deployment.platform`, `deployment.url` y `deployment.image`, por
+  `scripts/promote_model.py`. DagsHub aceptó el alias. Releído por el alias, vuelve la versión 1, de
+  la corrida `e1fb3e9b12ed4dfc9a025a751eb9ff04` (ADR 0010), con el sha256 del artefacto; una segunda
+  corrida no escribió nada.
+- **Las capturas finales** son seis, listadas en `monitoring/README.md`. La evidencia de Evidently
+  son los HTML, no una captura, y el job de Render no se capturó.
+
+**Para revisión del Arquitecto**, detalles que eligió el Ejecutor:
+
+- *La muestra de referencia tiene 100.000 filas.* El prompt pedía un tamaño declarado. Medido sobre
+  el log A en una medición ad hoc del Ejecutor, no versionada: con 3.000, 30.000 y 100.000 filas y
+  cinco semillas cada una (42 a 46), el veredicto de Evidently es el mismo en todas las columnas; lo
+  que se mueve con el tamaño es la distancia del score, entre 0,20 y 0,46 con 3.000 filas y entre
+  0,27 y 0,32 con 100.000, porque la referencia tiene 0,077% de fraude y una muestra chica trae uno o
+  dos.
+- *La comparación sobre las filas legítimas* y la corrida por décimos se imprimen, no van al HTML:
+  son para leer los números (como en el script de la fase 4), no parte del entregable.
+- *El CSV del batch identifica cada fila por `source_row`*, su posición en el parquet, el mismo
+  identificador que usa el log del simulador.
+- *Los nombres de las etiquetas de despliegue* siguen el espacio con punto de las etiquetas de datos
+  (`data.*`).

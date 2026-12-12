@@ -439,7 +439,7 @@ fraud-detection-mlops/
 │   ├── prometheus/prometheus.render.yml  ← + job fastapi-render, solo para la evidencia
 │   ├── grafana/provisioning/      ← datasource y proveedor del dashboard
 │   ├── grafana/dashboards/fraud-api.json ← el dashboard
-│   └── evidence/                  ← capturas de Prometheus, Grafana y Evidently
+│   └── evidence/                  ← capturas de Prometheus y Grafana (Evidently: los HTML)
 │
 ├── docs/
 │   ├── ENUNCIADO_CURSO_IV.md      ← reemplaza al PDF
@@ -456,7 +456,7 @@ fraud-detection-mlops/
 ├── notebooks/                     ← los cuatro del Curso III, sin cambios
 ├── src/fraud_detection/           ← sus módulos y su estado: tabla de abajo
 ├── scripts/                       ← sus scripts y su estado: tabla de abajo
-├── reports/deliverables/          ← los dos reportes HTML de Evidently
+├── reports/deliverables/          ← los tres reportes HTML de Evidently y el resumen del batch
 ├── tests/
 └── .github/
     ├── workflows/ci.yml  cd.yml
@@ -535,9 +535,9 @@ direcciones, con las mismas reglas.
 | `build_reference_baseline.py` | Lee solo la referencia y escribe `app/model/reference_baseline.json`: el percentil 99,9 por campo monetario y la tasa esperada de la regla de drift | existe |
 | `smoke_test_api.py` | Verifica una API viva (local, contenedor o Render) con casos conocidos; solo librería estándar, para correr en el runner del CD | existe |
 | `simulate_traffic.py` | Envía filas de producción a la API, con control positivo opcional y etiquetas diferidas, y guarda un log local | existe |
-| `run_online_drift_report.py` | Reporte de Evidently de las peticiones simuladas contra la referencia | fase 8 |
-| `batch_predict.py` | Despliegue batch: puntúa producción por lotes con el artefacto y escribe un CSV | fase 8 |
-| `promote_model.py` | Pone el alias `production` a la versión 1 del registro y lo verifica | fase 8 |
+| `run_online_drift_report.py` | Reporte de Evidently de las peticiones simuladas contra una muestra de la referencia, con el test que elige Evidently por columna; con `--shifted-only`, el control positivo | existe |
+| `batch_predict.py` | Despliegue batch: puntúa producción por lotes con el artefacto y el umbral de la API, escribe un CSV y un resumen versionado | existe |
+| `promote_model.py` | Pone el alias `production` a la versión 1 del registro, con las etiquetas de despliegue, y lo verifica releyéndolo por el alias | existe |
 
 `run_prediction.py` salió del plan del Curso III porque un script de predicción por lotes no
 tenía usuario. En el Curso IV sí lo tiene: la arquitectura de referencia del curso (Clase 10)
